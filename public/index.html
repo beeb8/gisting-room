@@ -59,6 +59,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .ghost { font-size: 0.85rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
 .primary { font-weight: 600; background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 12px; padding: 10px 18px; }
 .primary:disabled { opacity: 0.5; cursor: default; }
+.icon-btn { flex: none; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; padding: 0; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.icon-btn:disabled { opacity: 0.5; cursor: default; }
+.icon-btn svg { display: block; }
 
 /* Join screen */
 #join { margin: auto; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
@@ -82,25 +85,59 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .meta .who { font-weight: 600; color: var(--fg); }
 .bubble { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 7px 12px; overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
 .mine .bubble { background: var(--mine-bg); color: var(--mine-fg); border-color: transparent; }
+.bubble.media { padding: 4px; }
+.bubble.media .quote { margin: 0 0 4px; }
+.cap { padding: 5px 8px 3px; white-space: pre-wrap; }
+.bubble.deleted { color: var(--muted); font-style: italic; background: transparent; border-style: dashed; }
+.mine .bubble.deleted { color: var(--muted); background: transparent; border: 1px dashed var(--line); }
 .empty { margin: auto; max-width: 28ch; text-align: center; color: var(--muted); }
 .empty strong { display: block; font-family: var(--font-display); font-size: 1.15rem; color: var(--fg); margin-bottom: 4px; }
 .notice { font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
 .notice.bad { color: var(--danger); }
 form.composer { display: flex; gap: 8px; align-items: flex-end; }
 textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-height: 140px; line-height: 1.4; }
-.reply-btn { font-size: 0.72rem; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; }
-.reply-btn:hover, .reply-btn:focus-visible { color: var(--accent); }
+.actions { display: flex; gap: 12px; }
+.act { font-size: 0.72rem; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; }
+.act:hover, .act:focus-visible { color: var(--accent); }
+.act.danger:hover, .act.danger:focus-visible, .act.confirm { color: var(--danger); }
+.act.confirm { font-weight: 600; }
 .quote { display: block; width: 100%; text-align: left; font: inherit; font-size: 0.8rem; color: inherit; background: rgba(127, 127, 127, 0.14); border: 0; border-left: 3px solid var(--accent); border-radius: 6px; padding: 4px 8px; margin: 0 0 6px; cursor: pointer; overflow-wrap: anywhere; }
 .quote b { display: block; font-size: 0.75rem; }
 .quote span { display: block; opacity: 0.85; white-space: pre-wrap; }
+.quote.gone span { font-style: italic; }
 .mine .quote { border-left-color: var(--mine-fg); background: rgba(255, 255, 255, 0.16); }
-#replyBar { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 6px 10px; font-size: 0.82rem; }
-#replyBar .rtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-#replyBar .rtext b { color: var(--fg); }
-#replyBar button { font-size: 1.1rem; line-height: 1; background: none; border: 0; color: var(--muted); padding: 2px 6px; }
+.bar { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 6px 10px; font-size: 0.82rem; }
+.bar .rtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.bar .rtext b { color: var(--fg); }
+.bar button { font-size: 1.1rem; line-height: 1; background: none; border: 0; color: var(--muted); padding: 2px 6px; }
+.bar img { flex: none; width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
 .flash .bubble { animation: flash 1.4s ease-out; }
 @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
-@media (prefers-reduced-motion: no-preference) { #log { scroll-behavior: smooth; } }
+
+/* Photos */
+.photo { display: block; padding: 0; border: 0; background: none; border-radius: 10px; overflow: hidden; line-height: 0; }
+.photo img { display: block; max-width: min(300px, 70vw); height: auto; border-radius: 10px; background: rgba(127, 127, 127, 0.18); }
+#lightbox { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.9); }
+#lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+#lightboxClose { position: absolute; top: max(12px, env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); width: 42px; height: 42px; font-size: 1.6rem; line-height: 1; color: #fff; background: rgba(255, 255, 255, 0.16); border: 0; border-radius: 50%; }
+
+/* Voice notes */
+.voice { display: flex; align-items: center; gap: 10px; min-width: 210px; padding: 4px 8px 4px 4px; white-space: normal; }
+.vplay { flex: none; width: 34px; height: 34px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--accent-fg); background: var(--accent); border: 0; border-radius: 50%; }
+.mine .vplay { color: var(--mine-bg); background: var(--mine-fg); }
+.vtrack { flex: 1; height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.35); overflow: hidden; }
+.vfill { height: 100%; width: 0; background: var(--accent); }
+.mine .vfill { background: var(--mine-fg); }
+.vtime { min-width: 2.6em; text-align: right; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.recbar { display: flex; align-items: center; gap: 10px; }
+.recinfo { flex: 1; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.recdot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  #log { scroll-behavior: smooth; }
+  .recdot { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+}
 @media (prefers-reduced-motion: reduce) { .flash .bubble { animation: none; } }
 @media (max-width: 480px) { .body { max-width: 86%; } h1 { font-size: 1.3rem; } }
 </style>
@@ -129,16 +166,40 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   <div id="chat" hidden>
     <div id="log" role="log" aria-live="polite" aria-label="Messages"></div>
-    <div id="notice" class="notice"></div>
-    <div id="replyBar" hidden>
+    <div id="notice" class="notice" aria-live="polite"></div>
+    <div id="replyBar" class="bar" hidden>
       <div class="rtext" id="replyText"></div>
       <button id="replyCancel" type="button" aria-label="Cancel reply">&times;</button>
     </div>
+    <div id="attachBar" class="bar" hidden>
+      <img id="attachThumb" alt="">
+      <div class="rtext" id="attachText"></div>
+      <button id="attachCancel" type="button" aria-label="Remove photo">&times;</button>
+    </div>
     <form id="composer" class="composer" autocomplete="off">
+      <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a photo">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>
+      </button>
+      <input id="fileInput" type="file" accept="image/*" hidden>
       <textarea id="input" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Message"></textarea>
+      <button id="micBtn" class="icon-btn" type="button" aria-label="Record a voice note">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
+      </button>
       <button id="send" class="primary" type="submit">Send</button>
     </form>
+    <div id="recBar" class="recbar" hidden>
+      <button id="recCancel" class="icon-btn" type="button" aria-label="Discard recording">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      </button>
+      <div class="recinfo"><span class="recdot" aria-hidden="true"></span><span id="recTime">0:00</span></div>
+      <button id="recSend" class="primary" type="button">Send voice note</button>
+    </div>
   </div>
+</div>
+
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
+  <img id="lightboxImg" alt="">
+  <button id="lightboxClose" type="button" aria-label="Close photo">&times;</button>
 </div>
 
 <script>
@@ -147,8 +208,11 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   var joinForm = $('join'), chat = $('chat'), headRight = $('headRight');
   var nameInput = $('nameInput'), codeInput = $('codeInput'), codeLabel = $('codeLabel'), joinErr = $('joinErr');
   var log = $('log'), notice = $('notice'), input = $('input'), sendBtn = $('send'), status = $('status');
+  var attachBtn = $('attachBtn'), micBtn = $('micBtn'), fileInput = $('fileInput'), composer = $('composer');
 
   var name = '', code = '', needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
+  var pending = null, busy = false, rec = null, nowPlaying = null, maxVoice = 120;
+  var MAX_IMG = 2800000;
 
   function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
   function load(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
@@ -158,6 +222,15 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     cid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + String(Date.now());
     store('gist_cid', cid);
   }
+  // A private key that stays in this browser. It proves you sent a message, so only you can delete it.
+  var token = load('gist_token');
+  if (!token) {
+    var bytes = new Uint8Array(24);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+    else for (var b = 0; b < bytes.length; b++) bytes[b] = Math.floor(Math.random() * 256);
+    token = Array.prototype.map.call(bytes, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    store('gist_token', token);
+  }
 
   function setNotice(text, bad) { notice.textContent = text || ''; notice.className = 'notice' + (bad ? ' bad' : ''); }
   function setStatus() {
@@ -166,6 +239,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   }
 
   function fmtTime(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function fmtDur(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
   function fmtDay(ts) {
     var d = new Date(ts), t = new Date(), y = new Date();
     y.setDate(t.getDate() - 1);
@@ -177,6 +252,9 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     var h = 0;
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
+  }
+  function preview(m) {
+    return m.text || (m.media ? (m.media.kind === 'image' ? 'Photo' : 'Voice note') : '');
   }
 
   function showEmpty() {
@@ -191,6 +269,79 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     log.appendChild(e);
   }
 
+  /* ---------- Photos: lightbox ---------- */
+  function openLightbox(src) {
+    $('lightboxImg').src = src;
+    $('lightbox').hidden = false;
+    $('lightboxClose').focus();
+  }
+  function closeLightbox() { $('lightbox').hidden = true; $('lightboxImg').removeAttribute('src'); }
+  $('lightbox').addEventListener('click', closeLightbox);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!$('lightbox').hidden) closeLightbox();
+      else if (rec) cancelRecording();
+    }
+  });
+
+  /* ---------- Voice note player ---------- */
+  var PLAY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+  var PAUSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>';
+
+  function buildVoice(m) {
+    var total = m.media.dur || 0;
+    var wrap = document.createElement('div');
+    wrap.className = 'voice';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vplay';
+    btn.setAttribute('aria-label', 'Play voice note');
+    btn.innerHTML = PLAY_ICON;
+    var track = document.createElement('div');
+    track.className = 'vtrack';
+    var fill = document.createElement('div');
+    fill.className = 'vfill';
+    track.appendChild(fill);
+    var time = document.createElement('span');
+    time.className = 'vtime';
+    time.textContent = fmtDur(total);
+    wrap.appendChild(btn);
+    wrap.appendChild(track);
+    wrap.appendChild(time);
+
+    var audio = null;
+    function idle() {
+      btn.innerHTML = PLAY_ICON;
+      btn.setAttribute('aria-label', 'Play voice note');
+    }
+    function reset() { idle(); fill.style.width = '0'; time.textContent = fmtDur(total); }
+    btn.addEventListener('click', function () {
+      if (!audio) {
+        audio = new Audio('/media/' + m.media.file);
+        audio.preload = 'auto';
+        wrap._audio = audio;
+        audio.addEventListener('play', function () { btn.innerHTML = PAUSE_ICON; btn.setAttribute('aria-label', 'Pause voice note'); });
+        audio.addEventListener('pause', idle);
+        audio.addEventListener('timeupdate', function () {
+          var len = total || (isFinite(audio.duration) ? audio.duration : 0);
+          fill.style.width = len ? Math.min(100, audio.currentTime / len * 100) + '%' : '0';
+          time.textContent = fmtDur(audio.currentTime);
+        });
+        audio.addEventListener('ended', reset);
+        audio.addEventListener('error', function () { reset(); setNotice('This voice note could not be played.', true); });
+      }
+      if (audio.paused) {
+        if (nowPlaying && nowPlaying !== audio) nowPlaying.pause();
+        nowPlaying = audio;
+        audio.play().catch(function () { setNotice('This voice note could not be played.', true); });
+      } else {
+        audio.pause();
+      }
+    });
+    return wrap;
+  }
+
+  /* ---------- Messages ---------- */
   function appendMsg(m, stick) {
     var empty = $('emptyState');
     if (empty) empty.remove();
@@ -236,29 +387,87 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     var bubble = document.createElement('div');
     bubble.className = 'bubble';
     bubble.title = fmtTime(m.ts);
-    if (m.reply && typeof m.reply.text === 'string') {
-      var q = document.createElement('button');
-      q.type = 'button';
-      q.className = 'quote';
-      q.setAttribute('aria-label', 'Go to the message being replied to');
-      var qn = document.createElement('b');
-      qn.textContent = m.reply.name || 'Someone';
-      var qt = document.createElement('span');
-      qt.textContent = m.reply.text;
-      q.appendChild(qn);
-      q.appendChild(qt);
-      q.addEventListener('click', function () { jumpTo(m.reply.id); });
-      bubble.appendChild(q);
-    }
-    bubble.appendChild(document.createTextNode(m.text));
-    body.appendChild(bubble);
-    if (m.id) {
-      var rb = document.createElement('button');
-      rb.type = 'button';
-      rb.className = 'reply-btn';
-      rb.textContent = 'Reply';
-      rb.addEventListener('click', function () { setReply(m); });
-      body.appendChild(rb);
+
+    if (m.deleted) {
+      bubble.className = 'bubble deleted';
+      bubble.textContent = 'This message was deleted';
+      body.appendChild(bubble);
+    } else {
+      if (m.media) bubble.className += ' media';
+      if (m.reply && typeof m.reply.text === 'string') {
+        var q = document.createElement('button');
+        q.type = 'button';
+        q.className = 'quote' + (m.reply.deleted ? ' gone' : '');
+        q.dataset.reply = m.reply.id;
+        q.setAttribute('aria-label', 'Go to the message being replied to');
+        var qn = document.createElement('b');
+        qn.textContent = m.reply.name || 'Someone';
+        var qt = document.createElement('span');
+        qt.textContent = m.reply.deleted ? 'Message deleted' : m.reply.text;
+        q.appendChild(qn);
+        q.appendChild(qt);
+        q.addEventListener('click', function () { jumpTo(m.reply.id); });
+        bubble.appendChild(q);
+      }
+      if (m.media && m.media.kind === 'image') {
+        var pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'photo';
+        pb.setAttribute('aria-label', 'Open photo');
+        var img = document.createElement('img');
+        img.alt = m.text || 'Photo';
+        img.loading = 'lazy';
+        if (m.media.w && m.media.h) { img.width = m.media.w; img.height = m.media.h; }
+        img.src = '/media/' + m.media.file;
+        if (stick) img.addEventListener('load', function () { log.scrollTop = log.scrollHeight; });
+        pb.appendChild(img);
+        pb.addEventListener('click', function () { openLightbox('/media/' + m.media.file); });
+        bubble.appendChild(pb);
+      } else if (m.media && m.media.kind === 'voice') {
+        bubble.appendChild(buildVoice(m));
+      }
+      if (m.media) {
+        if (m.text) {
+          var cap = document.createElement('div');
+          cap.className = 'cap';
+          cap.textContent = m.text;
+          bubble.appendChild(cap);
+        }
+      } else {
+        bubble.appendChild(document.createTextNode(m.text || ''));
+      }
+      body.appendChild(bubble);
+      if (m.id) {
+        var actions = document.createElement('div');
+        actions.className = 'actions';
+        var rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'act';
+        rb.textContent = 'Reply';
+        rb.addEventListener('click', function () { setReply(m); });
+        actions.appendChild(rb);
+        if (mine) {
+          var db = document.createElement('button');
+          db.type = 'button';
+          db.className = 'act danger';
+          db.textContent = 'Delete';
+          var armed = null;
+          db.addEventListener('click', function () {
+            if (!armed) {
+              db.textContent = 'Tap again to delete';
+              db.classList.add('confirm');
+              armed = setTimeout(function () { armed = null; db.textContent = 'Delete'; db.classList.remove('confirm'); }, 3000);
+              return;
+            }
+            clearTimeout(armed);
+            armed = null;
+            db.disabled = true;
+            requestDelete(m, db);
+          });
+          actions.appendChild(db);
+        }
+        body.appendChild(actions);
+      }
     }
     row.appendChild(body);
     frag.appendChild(row);
@@ -275,14 +484,64 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     log.scrollTop = log.scrollHeight;
   }
 
+  /* ---------- Delete ---------- */
+  function requestDelete(m, btn) {
+    fetch('/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: m.id, token: token, code: code })
+    }).then(function (r) {
+      if (r.ok) return; // the room hears about it through the live connection
+      btn.disabled = false;
+      btn.textContent = 'Delete';
+      btn.classList.remove('confirm');
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (d.error === 'not_yours') setNotice("Messages sent before deleting was added can't be removed.", true);
+        else if (d.error === 'wrong_code') setNotice('The room code changed. Reload the page and enter the new code.', true);
+        else if (r.status === 429) setNotice('Slow down a little, then try again.', true);
+        else setNotice('Could not delete the message. Try again.', true);
+      });
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Delete';
+      btn.classList.remove('confirm');
+      setNotice('Could not delete the message. Check your connection and try again.', true);
+    });
+  }
+
+  function markDeleted(id) {
+    var rows = log.querySelectorAll('.msg');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id !== id) continue;
+      var v = rows[i].querySelector('.voice');
+      if (v && v._audio) v._audio.pause();
+      var bubble = rows[i].querySelector('.bubble');
+      if (bubble) {
+        bubble.className = 'bubble deleted';
+        bubble.textContent = 'This message was deleted';
+      }
+      var acts = rows[i].querySelector('.actions');
+      if (acts) acts.remove();
+    }
+    var quotes = log.querySelectorAll('.quote');
+    for (var j = 0; j < quotes.length; j++) {
+      if (quotes[j].dataset.reply === id) {
+        quotes[j].classList.add('gone');
+        quotes[j].querySelector('span').textContent = 'Message deleted';
+      }
+    }
+    if (replyTo && replyTo.id === id) clearReply();
+  }
+
+  /* ---------- Replies ---------- */
   function setReply(m) {
-    replyTo = { id: m.id, name: m.cid === cid ? 'yourself' : m.name, text: m.text };
+    replyTo = { id: m.id, name: m.cid === cid ? 'yourself' : m.name };
     var t = $('replyText');
     t.textContent = '';
     var who = document.createElement('b');
     who.textContent = 'Replying to ' + replyTo.name + ': ';
     t.appendChild(who);
-    t.appendChild(document.createTextNode(m.text.replace(/\s+/g, ' ').slice(0, 100)));
+    t.appendChild(document.createTextNode(preview(m).replace(/\s+/g, ' ').slice(0, 100)));
     $('replyBar').hidden = false;
     input.focus();
   }
@@ -301,6 +560,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   }
   $('replyCancel').addEventListener('click', clearReply);
 
+  /* ---------- Connection ---------- */
   function parse(e) { try { return JSON.parse(e.data); } catch (err) { return null; } }
 
   function connect() {
@@ -317,6 +577,10 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       if (!m || typeof m.text !== 'string') return;
       var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
       appendMsg(m, near || m.cid === cid);
+    });
+    es.addEventListener('delete', function (e) {
+      var d = parse(e);
+      if (d && typeof d.id === 'string') markDeleted(d.id);
     });
     es.addEventListener('online', function (e) {
       var d = parse(e);
@@ -350,35 +614,249 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     });
   });
 
+  /* ---------- Sending ---------- */
+  function setBusy(b) {
+    busy = b;
+    sendBtn.disabled = b;
+    attachBtn.disabled = b;
+    micBtn.disabled = b;
+  }
+
   function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; }
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('composer').requestSubmit(); }
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); composer.requestSubmit(); }
     else if (ev.key === 'Escape' && replyTo) clearReply();
   });
 
-  $('composer').addEventListener('submit', function (ev) {
+  function failNotice(status) {
+    if (status === 429) setNotice('Slow down a little, then send again.', true);
+    else if (status === 403) setNotice('The room code changed. Reload the page and enter the new code.', true);
+    else if (status === 413) setNotice('That file is too large to send.', true);
+    else if (status === 415) setNotice('That file type is not supported.', true);
+    else setNotice('Message not sent. Try again.', true);
+  }
+
+  // Sends a photo or voice note. The file is the request body and its details go in headers.
+  function sendFile(blob, info) {
+    setBusy(true);
+    setNotice(info.dur ? 'Sending voice note…' : 'Sending photo…');
+    var h = {
+      'Content-Type': blob.type || 'application/octet-stream',
+      'x-room-code': encodeURIComponent(code),
+      'x-name': encodeURIComponent(name),
+      'x-cid': encodeURIComponent(cid),
+      'x-token': token,
+      'x-reply-to': replyTo ? replyTo.id : ''
+    };
+    if (info.caption) h['x-caption'] = encodeURIComponent(info.caption);
+    if (info.w) { h['x-width'] = String(info.w); h['x-height'] = String(info.h); }
+    if (info.dur) h['x-duration'] = String(info.dur);
+    return fetch('/upload', { method: 'POST', headers: h, body: blob }).then(function (r) {
+      if (r.ok) { setNotice(''); clearReply(); return true; }
+      failNotice(r.status);
+      return false;
+    }).catch(function () {
+      setNotice('Message not sent. Check your connection and try again.', true);
+      return false;
+    }).then(function (ok) {
+      setBusy(false);
+      return ok;
+    });
+  }
+
+  composer.addEventListener('submit', function (ev) {
     ev.preventDefault();
+    if (busy) return;
     var text = input.value.trim();
-    if (!text || sendBtn.disabled) return;
-    sendBtn.disabled = true;
+    if (pending) {
+      sendFile(pending.blob, { caption: text, w: pending.w, h: pending.h }).then(function (ok) {
+        if (!ok) return;
+        clearPending();
+        input.value = '';
+        autosize();
+        input.focus();
+      });
+      return;
+    }
+    if (!text) return;
+    setBusy(true);
     setNotice('');
     fetch('/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, text: text, cid: cid, code: code, replyTo: replyTo ? replyTo.id : '' })
+      body: JSON.stringify({ name: name, text: text, cid: cid, token: token, code: code, replyTo: replyTo ? replyTo.id : '' })
     }).then(function (r) {
       if (r.ok) { input.value = ''; autosize(); clearReply(); return; }
-      if (r.status === 429) setNotice('Slow down a little, then send again.', true);
-      else if (r.status === 403) setNotice('The room code changed. Reload the page and enter the new code.', true);
-      else setNotice('Message not sent. Try again.', true);
+      failNotice(r.status);
     }).catch(function () {
       setNotice('Message not sent. Check your connection and try again.', true);
     }).then(function () {
-      sendBtn.disabled = false;
+      setBusy(false);
       input.focus();
     });
   });
+
+  /* ---------- Photos: pick, shrink, attach ---------- */
+  function decodeImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { resolve({ img: img, url: url }); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+
+  // Shrinks photos to at most 1600px and re-saves them as JPEG. This keeps uploads fast and
+  // also removes hidden data such as the location a phone stores inside photos.
+  async function prepareImage(file) {
+    var d = await decodeImage(file);
+    try {
+      var iw = d.img.naturalWidth, ih = d.img.naturalHeight;
+      if (!iw || !ih) throw new Error('decode');
+      if (file.type === 'image/gif') {
+        if (file.size > MAX_IMG) throw new Error('big');
+        return { blob: file, w: iw, h: ih };
+      }
+      var scale = Math.min(1, 1600 / Math.max(iw, ih));
+      for (var attempt = 0; attempt < 4; attempt++) {
+        var w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(d.img, 0, 0, w, h);
+        var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', attempt < 2 ? 0.82 : 0.65); });
+        if (blob && blob.size <= MAX_IMG) return { blob: blob, w: w, h: h };
+        scale *= 0.75;
+      }
+      throw new Error('big');
+    } finally {
+      URL.revokeObjectURL(d.url);
+    }
+  }
+
+  function clearPending() {
+    if (pending) URL.revokeObjectURL(pending.url);
+    pending = null;
+    $('attachBar').hidden = true;
+    $('attachThumb').removeAttribute('src');
+    input.placeholder = 'Write a message';
+  }
+
+  async function attachFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setNotice('Choose a photo or image file.', true); return; }
+    setNotice('Preparing photo…');
+    setBusy(true);
+    try {
+      var p = await prepareImage(file);
+      clearPending();
+      p.url = URL.createObjectURL(p.blob);
+      pending = p;
+      $('attachThumb').src = p.url;
+      $('attachText').textContent = 'Photo, ' + fmtSize(p.blob.size) + '. Add a caption below if you like.';
+      $('attachBar').hidden = false;
+      input.placeholder = 'Add a caption (optional)';
+      setNotice('');
+      input.focus();
+    } catch (e) {
+      setNotice(e.message === 'big' ? 'That photo is too large to send.' : "This browser can't open that image. Try a JPEG or PNG.", true);
+    }
+    setBusy(false);
+  }
+
+  attachBtn.addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () {
+    var f = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    attachFile(f);
+  });
+  $('attachCancel').addEventListener('click', function () { clearPending(); input.focus(); });
+  input.addEventListener('paste', function (ev) {
+    var files = ev.clipboardData && ev.clipboardData.files;
+    if (files && files.length && /^image\//.test(files[0].type)) { ev.preventDefault(); attachFile(files[0]); }
+  });
+
+  /* ---------- Voice notes: record and send ---------- */
+  function pickMime() {
+    var list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (var i = 0; i < list.length; i++) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(list[i])) return list[i];
+    }
+    return '';
+  }
+
+  function showRecording(on) {
+    composer.hidden = on;
+    $('recBar').hidden = !on;
+    if (on) { $('attachBar').hidden = true; }
+    else if (pending) { $('attachBar').hidden = false; }
+  }
+
+  async function startRecording() {
+    if (rec || busy) return;
+    if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+      setNotice(window.isSecureContext === false
+        ? 'Voice notes need a secure (https) connection.'
+        : 'This browser does not support voice notes.', true);
+      return;
+    }
+    setNotice('');
+    var stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      setNotice('Microphone is blocked. Allow microphone access for this site, then try again.', true);
+      return;
+    }
+    var mime = pickMime(), recorder;
+    try {
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 }) : new MediaRecorder(stream);
+    } catch (e) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      setNotice('This browser does not support voice notes.', true);
+      return;
+    }
+    var state = { recorder: recorder, chunks: [], started: Date.now(), cancelled: false, timer: null };
+    rec = state;
+    recorder.addEventListener('dataavailable', function (e) { if (e.data && e.data.size) state.chunks.push(e.data); });
+    recorder.addEventListener('stop', function () {
+      clearInterval(state.timer);
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      rec = null;
+      showRecording(false);
+      var secs = Math.round((Date.now() - state.started) / 1000);
+      if (state.cancelled) { setNotice(''); return; }
+      if (secs < 1 || !state.chunks.length) { setNotice('That recording was too short. Hold on a little longer.', true); return; }
+      var blob = new Blob(state.chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+      sendFile(blob, { dur: Math.min(secs, maxVoice) });
+    });
+    recorder.start();
+    $('recTime').textContent = '0:00';
+    showRecording(true);
+    setNotice('Recording. Up to ' + fmtDur(maxVoice) + '.');
+    state.timer = setInterval(function () {
+      var s = (Date.now() - state.started) / 1000;
+      $('recTime').textContent = fmtDur(s);
+      if (s >= maxVoice && recorder.state === 'recording') recorder.stop();
+    }, 250);
+  }
+
+  function cancelRecording() {
+    if (!rec) return;
+    rec.cancelled = true;
+    if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+  }
+  function finishRecording() {
+    if (rec && rec.recorder.state === 'recording') rec.recorder.stop();
+  }
+
+  micBtn.addEventListener('click', startRecording);
+  $('recCancel').addEventListener('click', cancelRecording);
+  $('recSend').addEventListener('click', finishRecording);
+  $('lightboxClose').addEventListener('click', closeLightbox);
 
   $('copyLink').addEventListener('click', function () {
     var btn = $('copyLink');
@@ -391,6 +869,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   nameInput.value = load('gist_name');
   fetch('/config').then(function (r) { return r.json(); }).then(function (c) {
     needsCode = !!c.needsCode;
+    if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
     codeLabel.hidden = !needsCode;
     codeInput.required = needsCode;
     if (needsCode) codeInput.value = load('gist_code');
