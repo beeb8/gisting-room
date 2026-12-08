@@ -1,0 +1,13 @@
+{
+  "name": "gist-room",
+  "version": "1.0.0",
+  "description": "A simple real-time chat room. No accounts, no dependencies.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
