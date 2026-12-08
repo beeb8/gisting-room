@@ -52,7 +52,7 @@ body {
 .app { max-width: 760px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 h1 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; letter-spacing: -0.01em; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.head-right { display: flex; align-items: center; gap: 12px; }
+.head-right { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; justify-content: flex-end; }
 #status { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 button { font: inherit; cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -149,6 +149,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     <div class="head-right" id="headRight" hidden>
       <span id="status" aria-live="polite">Connecting…</span>
       <button id="copyLink" class="ghost" type="button">Copy invite link</button>
+      <button id="leaveBtn" class="ghost" type="button">Leave</button>
     </div>
   </header>
 
@@ -213,6 +214,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   var name = '', code = '', needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
   var pending = null, busy = false, rec = null, nowPlaying = null, maxVoice = 120;
   var MAX_IMG = 2800000;
+  var shown = {}, hasRendered = false;
 
   function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
   function load(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
@@ -358,6 +360,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     var row = document.createElement('div');
     row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? '' : ' first');
     row.dataset.id = m.id || '';
+    if (m.id) shown[m.id] = true;
     if (grouped) {
       var gap = document.createElement('div');
       gap.className = 'avatar-gap';
@@ -478,6 +481,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   function renderAll(list) {
     last = null;
+    shown = {};
+    hasRendered = true;
     log.textContent = '';
     if (!list.length) { showEmpty(); return; }
     list.forEach(function (m) { appendMsg(m, false); });
@@ -570,11 +575,19 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     es.onerror = function () { connected = false; setStatus(); };
     es.addEventListener('history', function (e) {
       var list = parse(e);
-      if (Array.isArray(list)) renderAll(list);
+      if (!Array.isArray(list)) return;
+      if (!hasRendered) { renderAll(list); return; }
+      // Reconnecting: keep what is on screen and add only what was missed.
+      var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+      list.forEach(function (m) {
+        if (m.deleted && shown[m.id]) markDeleted(m.id);
+        else if (!shown[m.id]) appendMsg(m, near);
+      });
     });
     es.addEventListener('message', function (e) {
       var m = parse(e);
       if (!m || typeof m.text !== 'string') return;
+      if (m.id && shown[m.id]) return;
       var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
       appendMsg(m, near || m.cid === cid);
     });
@@ -594,6 +607,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     headRight.hidden = false;
     showEmpty();
     connect();
+    input.value = load('gist_draft');
+    autosize();
     input.focus();
   }
 
@@ -622,7 +637,11 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     micBtn.disabled = b;
   }
 
-  function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; }
+  function autosize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+    store('gist_draft', input.value || null); // unsent text survives a reload
+  }
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); composer.requestSubmit(); }
@@ -858,6 +877,36 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   $('recSend').addEventListener('click', finishRecording);
   $('lightboxClose').addEventListener('click', closeLightbox);
 
+  // Coming back to the tab or app: reconnect, since phones often cut the live connection in the background.
+  function wake() { if (!chat.hidden && document.visibilityState !== 'hidden') connect(); }
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) wake(); });
+  window.addEventListener('online', wake);
+
+  function leave() {
+    if (rec) cancelRecording();
+    if (nowPlaying) nowPlaying.pause();
+    if (es) { es.close(); es = null; }
+    clearPending();
+    clearReply();
+    store('gist_name', null);
+    store('gist_code', null);
+    store('gist_draft', null);
+    name = ''; code = ''; last = null; shown = {}; hasRendered = false; connected = false; online = 0;
+    log.textContent = '';
+    input.value = '';
+    autosize();
+    setNotice('');
+    chat.hidden = true;
+    headRight.hidden = true;
+    joinForm.hidden = false;
+    joinErr.textContent = '';
+    nameInput.value = '';
+    codeInput.value = '';
+    nameInput.focus();
+  }
+  $('leaveBtn').addEventListener('click', leave);
+
   $('copyLink').addEventListener('click', function () {
     var btn = $('copyLink');
     function done(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = 'Copy invite link'; }, 2000); }
@@ -866,14 +915,28 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     } catch (e) { done('Copy failed'); }
   });
 
-  nameInput.value = load('gist_name');
+  // If this browser has joined before, go straight back into the room.
+  var savedName = load('gist_name');
+  nameInput.value = savedName;
+  if (savedName) joinForm.hidden = true;
   fetch('/config').then(function (r) { return r.json(); }).then(function (c) {
     needsCode = !!c.needsCode;
     if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
     codeLabel.hidden = !needsCode;
     codeInput.required = needsCode;
     if (needsCode) codeInput.value = load('gist_code');
-  }).catch(function () {});
+    if (!savedName) return;
+    name = savedName;
+    code = needsCode ? load('gist_code') : '';
+    return fetch('/check?code=' + encodeURIComponent(code)).then(function (r) {
+      if (r.status === 403) { joinForm.hidden = false; joinErr.textContent = 'Enter the room code to continue.'; return; }
+      if (!r.ok) throw new Error('bad status');
+      enter();
+    });
+  }).catch(function () {
+    joinForm.hidden = false;
+    joinErr.textContent = 'Could not reach the room. Check your connection and try again.';
+  });
 })();
 </script>
 </body>
