@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gist Room</title>
+<style>
+:root {
+  --bg: #F1F4F2;
+  --surface: #FFFFFF;
+  --fg: #14201B;
+  --muted: #5B6B63;
+  --line: #DAE2DD;
+  --accent: #0B7A4B;
+  --accent-fg: #FFFFFF;
+  --mine-bg: #0B7A4B;
+  --mine-fg: #FFFFFF;
+  --danger: #B3261E;
+  --font-display: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1512;
+    --surface: #17211C;
+    --fg: #E6EEE9;
+    --muted: #8FA197;
+    --line: #26352D;
+    --accent: #3DDC97;
+    --accent-fg: #07140D;
+    --mine-bg: #1F6B4A;
+    --mine-fg: #F2FBF6;
+    --danger: #FF8A80;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-top: max(12px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+.app { max-width: 760px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+h1 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; letter-spacing: -0.01em; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.head-right { display: flex; align-items: center; gap: 12px; }
+#status { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ghost { font-size: 0.85rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
+.primary { font-weight: 600; background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 12px; padding: 10px 18px; }
+.primary:disabled { opacity: 0.5; cursor: default; }
+
+/* Join screen */
+#join { margin: auto; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
+#join p { margin: 0; color: var(--muted); }
+#join label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+#join input { font: inherit; font-weight: 400; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.err { color: var(--danger); font-size: 0.85rem; min-height: 1.2em; margin: 0; }
+
+/* Chat */
+#chat { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+#log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 2px; }
+.day { align-self: center; margin: 12px 0 6px; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.msg { display: flex; gap: 10px; min-width: 0; }
+.msg.first { margin-top: 10px; }
+.msg.mine { flex-direction: row-reverse; }
+.avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; color: #fff; font-weight: 600; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; }
+.avatar-gap { flex: none; width: 32px; }
+.body { min-width: 0; max-width: min(82%, 560px); display: flex; flex-direction: column; gap: 2px; }
+.mine .body { align-items: flex-end; }
+.meta { font-size: 0.75rem; color: var(--muted); display: flex; gap: 8px; align-items: baseline; }
+.meta .who { font-weight: 600; color: var(--fg); }
+.bubble { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 7px 12px; overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
+.mine .bubble { background: var(--mine-bg); color: var(--mine-fg); border-color: transparent; }
+.empty { margin: auto; max-width: 28ch; text-align: center; color: var(--muted); }
+.empty strong { display: block; font-family: var(--font-display); font-size: 1.15rem; color: var(--fg); margin-bottom: 4px; }
+.notice { font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
+.notice.bad { color: var(--danger); }
+form.composer { display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-height: 140px; line-height: 1.4; }
+.reply-btn { font-size: 0.72rem; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; }
+.reply-btn:hover, .reply-btn:focus-visible { color: var(--accent); }
+.quote { display: block; width: 100%; text-align: left; font: inherit; font-size: 0.8rem; color: inherit; background: rgba(127, 127, 127, 0.14); border: 0; border-left: 3px solid var(--accent); border-radius: 6px; padding: 4px 8px; margin: 0 0 6px; cursor: pointer; overflow-wrap: anywhere; }
+.quote b { display: block; font-size: 0.75rem; }
+.quote span { display: block; opacity: 0.85; white-space: pre-wrap; }
+.mine .quote { border-left-color: var(--mine-fg); background: rgba(255, 255, 255, 0.16); }
+#replyBar { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 6px 10px; font-size: 0.82rem; }
+#replyBar .rtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#replyBar .rtext b { color: var(--fg); }
+#replyBar button { font-size: 1.1rem; line-height: 1; background: none; border: 0; color: var(--muted); padding: 2px 6px; }
+.flash .bubble { animation: flash 1.4s ease-out; }
+@keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: no-preference) { #log { scroll-behavior: smooth; } }
+@media (prefers-reduced-motion: reduce) { .flash .bubble { animation: none; } }
+@media (max-width: 480px) { .body { max-width: 86%; } h1 { font-size: 1.3rem; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Gist Room</h1>
+    <div class="head-right" id="headRight" hidden>
+      <span id="status" aria-live="polite">Connecting…</span>
+      <button id="copyLink" class="ghost" type="button">Copy invite link</button>
+    </div>
+  </header>
+
+  <form id="join" autocomplete="off">
+    <p>Pick a name and jump in. No account needed.</p>
+    <label for="nameInput">Your name
+      <input id="nameInput" type="text" maxlength="24" required placeholder="e.g. Tunde">
+    </label>
+    <label for="codeInput" id="codeLabel" hidden>Room code
+      <input id="codeInput" type="password" maxlength="100" placeholder="Ask the person who invited you">
+    </label>
+    <p id="joinErr" class="err" role="alert"></p>
+    <button class="primary" type="submit">Join the room</button>
+  </form>
+
+  <div id="chat" hidden>
+    <div id="log" role="log" aria-live="polite" aria-label="Messages"></div>
+    <div id="notice" class="notice"></div>
+    <div id="replyBar" hidden>
+      <div class="rtext" id="replyText"></div>
+      <button id="replyCancel" type="button" aria-label="Cancel reply">&times;</button>
+    </div>
+    <form id="composer" class="composer" autocomplete="off">
+      <textarea id="input" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Message"></textarea>
+      <button id="send" class="primary" type="submit">Send</button>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var joinForm = $('join'), chat = $('chat'), headRight = $('headRight');
+  var nameInput = $('nameInput'), codeInput = $('codeInput'), codeLabel = $('codeLabel'), joinErr = $('joinErr');
+  var log = $('log'), notice = $('notice'), input = $('input'), sendBtn = $('send'), status = $('status');
+
+  var name = '', code = '', needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
+
+  function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
+  function load(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
+
+  var cid = load('gist_cid');
+  if (!cid) {
+    cid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + String(Date.now());
+    store('gist_cid', cid);
+  }
+
+  function setNotice(text, bad) { notice.textContent = text || ''; notice.className = 'notice' + (bad ? ' bad' : ''); }
+  function setStatus() {
+    if (!connected) { status.textContent = 'Reconnecting…'; return; }
+    status.textContent = online + (online === 1 ? ' person here' : ' people here');
+  }
+
+  function fmtTime(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function fmtDay(ts) {
+    var d = new Date(ts), t = new Date(), y = new Date();
+    y.setDate(t.getDate() - 1);
+    if (d.toDateString() === t.toDateString()) return 'Today';
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+  function hue(s) {
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  function showEmpty() {
+    log.textContent = '';
+    var e = document.createElement('div');
+    e.className = 'empty';
+    e.id = 'emptyState';
+    var s = document.createElement('strong');
+    s.textContent = 'No messages yet';
+    e.appendChild(s);
+    e.appendChild(document.createTextNode('Say hello. Everyone in the room sees it right away.'));
+    log.appendChild(e);
+  }
+
+  function appendMsg(m, stick) {
+    var empty = $('emptyState');
+    if (empty) empty.remove();
+    var frag = document.createDocumentFragment();
+    if (!last || new Date(last.ts).toDateString() !== new Date(m.ts).toDateString()) {
+      var day = document.createElement('div');
+      day.className = 'day';
+      day.textContent = fmtDay(m.ts);
+      frag.appendChild(day);
+      last = null;
+    }
+    var grouped = last && last.cid === m.cid && last.name === m.name && m.ts - last.ts < 5 * 60 * 1000;
+    var mine = m.cid === cid;
+    var row = document.createElement('div');
+    row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? '' : ' first');
+    row.dataset.id = m.id || '';
+    if (grouped) {
+      var gap = document.createElement('div');
+      gap.className = 'avatar-gap';
+      row.appendChild(gap);
+    } else {
+      var av = document.createElement('div');
+      av.className = 'avatar';
+      av.style.background = 'hsl(' + hue(m.name) + ' 45% 38%)';
+      av.textContent = (m.name.trim().charAt(0) || '?').toUpperCase();
+      av.setAttribute('aria-hidden', 'true');
+      row.appendChild(av);
+    }
+    var body = document.createElement('div');
+    body.className = 'body';
+    if (!grouped) {
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      var who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = mine ? 'You' : m.name;
+      var tm = document.createElement('span');
+      tm.textContent = fmtTime(m.ts);
+      meta.appendChild(who);
+      meta.appendChild(tm);
+      body.appendChild(meta);
+    }
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.title = fmtTime(m.ts);
+    if (m.reply && typeof m.reply.text === 'string') {
+      var q = document.createElement('button');
+      q.type = 'button';
+      q.className = 'quote';
+      q.setAttribute('aria-label', 'Go to the message being replied to');
+      var qn = document.createElement('b');
+      qn.textContent = m.reply.name || 'Someone';
+      var qt = document.createElement('span');
+      qt.textContent = m.reply.text;
+      q.appendChild(qn);
+      q.appendChild(qt);
+      q.addEventListener('click', function () { jumpTo(m.reply.id); });
+      bubble.appendChild(q);
+    }
+    bubble.appendChild(document.createTextNode(m.text));
+    body.appendChild(bubble);
+    if (m.id) {
+      var rb = document.createElement('button');
+      rb.type = 'button';
+      rb.className = 'reply-btn';
+      rb.textContent = 'Reply';
+      rb.addEventListener('click', function () { setReply(m); });
+      body.appendChild(rb);
+    }
+    row.appendChild(body);
+    frag.appendChild(row);
+    log.appendChild(frag);
+    last = m;
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderAll(list) {
+    last = null;
+    log.textContent = '';
+    if (!list.length) { showEmpty(); return; }
+    list.forEach(function (m) { appendMsg(m, false); });
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function setReply(m) {
+    replyTo = { id: m.id, name: m.cid === cid ? 'yourself' : m.name, text: m.text };
+    var t = $('replyText');
+    t.textContent = '';
+    var who = document.createElement('b');
+    who.textContent = 'Replying to ' + replyTo.name + ': ';
+    t.appendChild(who);
+    t.appendChild(document.createTextNode(m.text.replace(/\s+/g, ' ').slice(0, 100)));
+    $('replyBar').hidden = false;
+    input.focus();
+  }
+  function clearReply() { replyTo = null; $('replyBar').hidden = true; }
+  function jumpTo(id) {
+    var rows = log.querySelectorAll('.msg');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id === id) {
+        rows[i].scrollIntoView({ block: 'center' });
+        rows[i].classList.add('flash');
+        (function (el) { setTimeout(function () { el.classList.remove('flash'); }, 1500); })(rows[i]);
+        return;
+      }
+    }
+    setNotice('That message is too old to show here.');
+  }
+  $('replyCancel').addEventListener('click', clearReply);
+
+  function parse(e) { try { return JSON.parse(e.data); } catch (err) { return null; } }
+
+  function connect() {
+    if (es) es.close();
+    es = new EventSource('/events?code=' + encodeURIComponent(code));
+    es.onopen = function () { connected = true; setStatus(); };
+    es.onerror = function () { connected = false; setStatus(); };
+    es.addEventListener('history', function (e) {
+      var list = parse(e);
+      if (Array.isArray(list)) renderAll(list);
+    });
+    es.addEventListener('message', function (e) {
+      var m = parse(e);
+      if (!m || typeof m.text !== 'string') return;
+      var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+      appendMsg(m, near || m.cid === cid);
+    });
+    es.addEventListener('online', function (e) {
+      var d = parse(e);
+      if (d && typeof d.count === 'number') { online = d.count; setStatus(); }
+    });
+  }
+
+  function enter() {
+    joinForm.hidden = true;
+    chat.hidden = false;
+    headRight.hidden = false;
+    showEmpty();
+    connect();
+    input.focus();
+  }
+
+  joinForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    name = nameInput.value.trim();
+    code = codeInput.value;
+    joinErr.textContent = '';
+    if (!name) { joinErr.textContent = 'Enter a name to join.'; return; }
+    store('gist_name', name);
+    fetch('/check?code=' + encodeURIComponent(code)).then(function (r) {
+      if (r.status === 403) { joinErr.textContent = 'That room code is not right. Check it and try again.'; return; }
+      if (!r.ok) throw new Error('bad status');
+      if (needsCode) store('gist_code', code);
+      enter();
+    }).catch(function () {
+      joinErr.textContent = 'Could not reach the room. Check your connection and try again.';
+    });
+  });
+
+  function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; }
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('composer').requestSubmit(); }
+    else if (ev.key === 'Escape' && replyTo) clearReply();
+  });
+
+  $('composer').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = input.value.trim();
+    if (!text || sendBtn.disabled) return;
+    sendBtn.disabled = true;
+    setNotice('');
+    fetch('/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, text: text, cid: cid, code: code, replyTo: replyTo ? replyTo.id : '' })
+    }).then(function (r) {
+      if (r.ok) { input.value = ''; autosize(); clearReply(); return; }
+      if (r.status === 429) setNotice('Slow down a little, then send again.', true);
+      else if (r.status === 403) setNotice('The room code changed. Reload the page and enter the new code.', true);
+      else setNotice('Message not sent. Try again.', true);
+    }).catch(function () {
+      setNotice('Message not sent. Check your connection and try again.', true);
+    }).then(function () {
+      sendBtn.disabled = false;
+      input.focus();
+    });
+  });
+
+  $('copyLink').addEventListener('click', function () {
+    var btn = $('copyLink');
+    function done(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = 'Copy invite link'; }, 2000); }
+    try {
+      navigator.clipboard.writeText(location.origin + '/').then(function () { done('Link copied'); }, function () { done('Copy failed'); });
+    } catch (e) { done('Copy failed'); }
+  });
+
+  nameInput.value = load('gist_name');
+  fetch('/config').then(function (r) { return r.json(); }).then(function (c) {
+    needsCode = !!c.needsCode;
+    codeLabel.hidden = !needsCode;
+    codeInput.required = needsCode;
+    if (needsCode) codeInput.value = load('gist_code');
+  }).catch(function () {});
+})();
+</script>
+</body>
+</html>
