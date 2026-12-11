@@ -1,17 +1,39 @@
 # Gist Room
 
-A real-time chat room. Visitors type a name and chat. No accounts, no dependencies.
+A real-time chat room with accounts. People sign up with a username and password, then chat,
+reply, share photos, send voice notes and delete their own messages.
+Accounts, messages, photos and voice notes are stored in a Neon Postgres database.
 
-## Run it
-    node server.js            # needs Node 18+, opens on port 3000
+## Folder layout
+    server.js
+    package.json
+    public/index.html      <- the page must be inside a "public" folder
 
-Optional settings (environment variables):
-- PORT       port to use (default 3000)
-- ROOM_CODE  if set, people must enter this code to join
-- DATA_DIR   where messages.json is saved
+## Environment variables
+- DATABASE_URL  (required) your Neon connection string
+- ROOM_CODE     (optional) if set, people must enter it when they sign up
+- PORT          (optional) default 3000
+- COOKIE_INSECURE=1  only for testing on plain http (the login cookie is normally Secure)
 
-## Put it online
-Upload this folder to any host that runs Node (Render, Railway, Fly.io, a VPS).
-Start command: `node server.js`. Keep a persistent disk or set DATA_DIR to a
-persistent path if you want messages to survive restarts. Then share your
-site's address; anyone who opens it can join.
+## Run it locally
+    npm install
+    DATABASE_URL="postgresql://..." node server.js
+
+The tables (users, sessions, messages, media) are created automatically on startup.
+
+## How accounts work
+- Passwords are hashed with scrypt and a random salt per user. Plain passwords are never stored or logged.
+- Logging in sets a random 64-character token in an HttpOnly, Secure, SameSite=Lax cookie that lasts
+  30 days. Only a hash of the token is stored in the database.
+- The sender's name always comes from the account. The server ignores any name the browser sends.
+- Sign-up and failed log-in attempts are limited to 10 per IP per 15 minutes.
+  A single username is also locked for 15 minutes after 20 failed log-ins.
+- Usernames: 3 to 20 letters, numbers or underscores, unique ignoring case. Passwords: 8 or more characters.
+
+## Messages, photos and voice notes
+- The newest 500 messages are kept. Older ones are removed together with their photos and voice notes.
+- Photos and voice notes are stored in the database (up to 3 MB each) so they survive restarts.
+  Photos are shrunk to 1600px in the browser first. Voice notes record up to 2 minutes
+  and need https (Render provides it).
+- Only the sender can delete a message. It leaves a "This message was deleted" note and the
+  content is erased for everyone.

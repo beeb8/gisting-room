@@ -1,13 +1,16 @@
 {
   "name": "gist-room",
-  "version": "1.0.0",
-  "description": "A simple real-time chat room. No accounts, no dependencies.",
+  "version": "2.0.0",
+  "description": "A simple real-time chat room with accounts, photos, voice notes and a Postgres database.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
   },
   "license": "MIT"
 }

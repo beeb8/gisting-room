@@ -1,53 +1,307 @@
 'use strict';
-// Gist Room: a small chat server with no dependencies. Needs Node 18 or newer.
+// Gist Room: a small chat server. Needs Node 18 or newer and one package: "pg".
 // Run:  node server.js
-// Optional environment variables:
-//   PORT       port to listen on (default 3000)
-//   ROOM_CODE  if set, visitors must enter this code to join
-//   DATA_DIR   folder for messages.json and the uploads folder (default: next to this file)
+// Environment variables:
+//   DATABASE_URL  (required) your Neon Postgres connection string
+//   ROOM_CODE     (optional) if set, people must enter this code when they sign up
+//   PORT          (optional) port to listen on (default 3000)
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { promisify } = require('util');
+const { Pool, types } = require('pg');
+
+const scrypt = promisify(crypto.scrypt);
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOM_CODE = process.env.ROOM_CODE || '';
-const DATA_DIR = process.env.DATA_DIR || __dirname;
-const DATA_FILE = path.join(DATA_DIR, 'messages.json');
-const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const DATABASE_URL = process.env.DATABASE_URL || '';
+const COOKIE_INSECURE = process.env.COOKIE_INSECURE === '1'; // only for testing over plain http
 const PAGE_FILE = path.join(__dirname, 'public', 'index.html');
+
 const MAX_KEEP = 500;
 const MAX_TEXT = 1000;
-const MAX_NAME = 24;
-const RATE_LIMIT = 20;        // text messages per IP per minute
-const UPLOAD_LIMIT = 10;      // photos / voice notes per IP per minute
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const COOKIE_NAME = 'gist_session';
+const RATE_LIMIT = 20;          // text messages per user per minute
+const UPLOAD_LIMIT = 10;        // photos / voice notes per user per minute
+const AUTH_MAX = 10;            // sign-up / failed log-in attempts per IP ...
+const AUTH_WINDOW = 15 * 60 * 1000; // ... per 15 minutes
+const USER_FAIL_MAX = 20;       // failed log-ins per username per 15 minutes (backstop if IPs are faked)
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_VOICE_BYTES = 3 * 1024 * 1024;
 const MAX_VOICE_SECONDS = 120;
+const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-let messages = [];
-try {
-  const saved = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  if (Array.isArray(saved)) messages = saved.slice(-MAX_KEEP);
-} catch (e) { /* first run: no file yet */ }
-
-let saveTimer = null;
-function save() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFile(tmp, JSON.stringify(messages), (err) => {
-      if (err) return console.error('Could not save messages:', err.message);
-      fs.rename(tmp, DATA_FILE, () => {});
-    });
-  }, 500);
+if (!DATABASE_URL) {
+  console.error('DATABASE_URL is not set. Add your Neon connection string as an environment variable and restart.');
+  process.exit(1);
 }
 
-// ---------- Media files ----------
+// ---------- Database ----------
+types.setTypeParser(20, (v) => Number(v)); // pg returns BIGINT as text; we want numbers
+
+const poolConfig = {
+  connectionString: DATABASE_URL,
+  max: 5,
+  idleTimeoutMillis: 30000,       // let go of idle connections before Neon closes them
+  connectionTimeoutMillis: 10000, // Neon can take a few seconds to wake up
+  keepAlive: true,
+};
+if (!/sslmode=/.test(DATABASE_URL) && !/@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL)) {
+  poolConfig.ssl = { rejectUnauthorized: true };
+}
+const pool = new Pool(poolConfig);
+pool.on('error', (err) => console.error('Idle database connection error:', err.code || err.message));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Errors that mean "the query itself is wrong or was refused" are not retried.
+function retryable(err) {
+  if (!err || err instanceof TypeError) return false;
+  const c = err.code;
+  if (typeof c === 'string' && /^[0-9A-Z]{5}$/.test(c) && !/^(08|53|57|58)/.test(c)) return false;
+  return true;
+}
+
+// Runs a query; if the database was asleep or the connection dropped, waits a second and tries once more.
+async function q(text, params) {
+  try {
+    return await pool.query(text, params);
+  } catch (err) {
+    if (!retryable(err)) throw err;
+    console.error('Database query failed, retrying once:', err.code || err.message);
+    await sleep(1000);
+    return pool.query(text, params);
+  }
+}
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+     id BIGSERIAL PRIMARY KEY,
+     username TEXT NOT NULL,
+     username_lower TEXT NOT NULL UNIQUE,
+     password_hash TEXT NOT NULL,
+     created_at BIGINT NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token_hash TEXT PRIMARY KEY,
+     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     created_at BIGINT NOT NULL,
+     expires_at BIGINT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id)`,
+  `CREATE TABLE IF NOT EXISTS messages (
+     seq BIGSERIAL PRIMARY KEY,
+     id TEXT NOT NULL UNIQUE,
+     user_id BIGINT NOT NULL,
+     name TEXT NOT NULL,
+     text TEXT NOT NULL DEFAULT '',
+     created_at BIGINT NOT NULL,
+     deleted SMALLINT NOT NULL DEFAULT 0,
+     reply_id TEXT,
+     reply_name TEXT,
+     reply_text TEXT,
+     reply_deleted SMALLINT NOT NULL DEFAULT 0,
+     media_kind TEXT,
+     media_file TEXT,
+     media_w INTEGER,
+     media_h INTEGER,
+     media_dur INTEGER,
+     media_size INTEGER
+   )`,
+  `CREATE TABLE IF NOT EXISTS media (
+     file TEXT PRIMARY KEY,
+     data BYTEA NOT NULL,
+     size INTEGER NOT NULL,
+     created_at BIGINT NOT NULL
+   )`,
+];
+
+let dbReady = false;
+let DUMMY_HASH = '';
+
+async function initDb() {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      for (const sql of SCHEMA) await q(sql);
+      DUMMY_HASH = await hashPassword(crypto.randomBytes(12).toString('hex'));
+      await cleanup();
+      dbReady = true;
+      console.log('Database ready.');
+      return;
+    } catch (err) {
+      console.error('Database not ready (attempt ' + attempt + '):', err.code || err.message);
+      if (attempt >= 8) { console.error('Giving up. Check DATABASE_URL.'); process.exit(1); }
+      await sleep(3000);
+    }
+  }
+}
+
+async function cleanup() {
+  await q('DELETE FROM sessions WHERE expires_at < $1', [Date.now()]);
+  await q('DELETE FROM media WHERE created_at < $1 AND file NOT IN (SELECT media_file FROM messages WHERE media_file IS NOT NULL)', [Date.now() - 10 * 60 * 1000]);
+}
+setInterval(() => { if (dbReady) cleanup().catch((e) => console.error('Cleanup failed:', e.code || e.message)); }, 60 * 60 * 1000).unref();
+
+// ---------- Passwords ----------
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = await scrypt(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: 256 * SCRYPT.N * SCRYPT.r });
+  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), hash.toString('base64')].join('$');
+}
+
+async function verifyPassword(password, stored) {
+  const parts = String(stored).split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const N = Number(parts[1]), r = Number(parts[2]), p = Number(parts[3]);
+  if (!(N >= 2 && N <= 1048576) || !(r >= 1 && r <= 32) || !(p >= 1 && p <= 16)) return false;
+  const salt = Buffer.from(parts[4], 'base64');
+  const expected = Buffer.from(parts[5], 'base64');
+  const got = await scrypt(password, salt, expected.length, { N, r, p, maxmem: 256 * N * r });
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected);
+}
+
+// ---------- Sessions ----------
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+function getCookie(req, name) {
+  const raw = String(req.headers.cookie || '');
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+
+function cookieHeader(token, maxAgeSeconds) {
+  return COOKIE_NAME + '=' + token + '; HttpOnly; ' + (COOKIE_INSECURE ? '' : 'Secure; ') + 'SameSite=Lax; Path=/; Max-Age=' + maxAgeSeconds;
+}
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  // Only a hash of the token is stored, so a leaked database does not leak working logins.
+  await q('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)', [sha(token), userId, now, now + SESSION_MS]);
+  return token;
+}
+
+const sessionCache = new Map(); // short-lived memory of valid sessions, so every image doesn't hit the database
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of sessionCache) if (v.until <= now) sessionCache.delete(k);
+}, 60000).unref();
+
+// Returns { user: {id, username}, hash } for a valid login cookie, otherwise null.
+async function authUser(req) {
+  const token = getCookie(req, COOKIE_NAME);
+  if (!/^[0-9a-f]{64}$/.test(token)) return null;
+  const hash = sha(token);
+  const now = Date.now();
+  const cached = sessionCache.get(hash);
+  if (cached && cached.until > now) return { user: cached.user, hash };
+  const r = await q('SELECT u.id, u.username, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1', [hash]);
+  const row = r.rows[0];
+  if (!row || row.expires_at <= now) { sessionCache.delete(hash); return null; }
+  const user = { id: row.id, username: row.username };
+  sessionCache.set(hash, { user, until: now + 60000 });
+  return { user, hash };
+}
+
+// ---------- Rate limits ----------
+const hits = new Map();
+function countHits(key, windowMs) {
+  const list = hits.get(key);
+  if (!list) return 0;
+  const now = Date.now();
+  const fresh = list.filter((t) => now - t < windowMs);
+  if (fresh.length) hits.set(key, fresh); else hits.delete(key);
+  return fresh.length;
+}
+function addHit(key) {
+  const list = hits.get(key) || [];
+  list.push(Date.now());
+  hits.set(key, list);
+}
+function limited(key, max, windowMs) {
+  if (countHits(key, windowMs) >= max) return true;
+  addHit(key);
+  return false;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, list] of hits) {
+    if (!list.length || now - list[list.length - 1] > AUTH_WINDOW) hits.delete(key);
+  }
+}, 60000).unref();
+
+function clientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (fwd) return String(fwd).split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+
+// ---------- Small helpers ----------
+function clean(s, max) {
+  return String(s || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
+}
+
+function json(res, status, body, extraHeaders) {
+  res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, extraHeaders || {}));
+  res.end(JSON.stringify(body));
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJson(req, limit) {
+  try {
+    const data = JSON.parse((await readBody(req, limit)).toString('utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch (e) { return null; }
+}
+
+function header(req, name, max) {
+  let v = String(req.headers[name] || '');
+  try { v = decodeURIComponent(v); } catch (e) { v = ''; }
+  return clean(v, max);
+}
+
+function intIn(v, min, max) {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0;
+}
+
+function codeOk(code) {
+  if (!ROOM_CODE) return true;
+  const a = crypto.createHash('sha256').update(String(code || '')).digest();
+  const b = crypto.createHash('sha256').update(ROOM_CODE).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Blocks other websites from making a logged-in browser post here.
+function originOk(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch (e) { return false; }
+}
+
+// ---------- Media (photos and voice notes live in the database) ----------
 const MEDIA_RE = /^[0-9a-f-]{36}\.(jpg|png|gif|webp|webm|ogg|m4a|wav)$/;
 const MIME_BY_EXT = {
   jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
@@ -73,163 +327,108 @@ function sniff(b) {
   return null;
 }
 
-function dropMedia(m) {
-  if (m && m.media && MEDIA_RE.test(m.media.file)) {
-    fs.unlink(path.join(UPLOAD_DIR, m.media.file), () => {});
-  }
-}
-
-// On startup, remove uploaded files that no message points to (left over from a crash).
-function sweepUploads() {
-  const used = new Set(messages.filter((m) => m.media).map((m) => m.media.file));
-  fs.readdir(UPLOAD_DIR, (err, files) => {
-    if (err) return;
-    for (const f of files) {
-      if (used.has(f)) continue;
-      const full = path.join(UPLOAD_DIR, f);
-      fs.stat(full, (e, st) => {
-        if (!e && st.isFile() && Date.now() - st.mtimeMs > 10 * 60 * 1000) fs.unlink(full, () => {});
-      });
-    }
-  });
-}
-sweepUploads();
-
-function serveMedia(req, res, file) {
+async function serveMedia(req, res, file) {
+  const auth = await authUser(req);
+  if (!auth) return json(res, 401, { error: 'login_required' });
   if (!MEDIA_RE.test(file)) { res.writeHead(404); return res.end('Not found'); }
-  const full = path.join(UPLOAD_DIR, file);
-  fs.stat(full, (err, st) => {
-    if (err || !st.isFile() || st.size === 0) { res.writeHead(404); return res.end('Not found'); }
-    const type = MIME_BY_EXT[path.extname(file).slice(1)];
-    let start = 0, end = st.size - 1, status = 200;
-    const range = req.headers.range;
-    if (range) {
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (m && (m[1] !== '' || m[2] !== '')) {
-        if (m[1] === '') { start = Math.max(0, st.size - Number(m[2])); }
-        else { start = Number(m[1]); if (m[2] !== '') end = Math.min(end, Number(m[2])); }
-        if (start > end || start >= st.size) {
-          res.writeHead(416, { 'Content-Range': 'bytes */' + st.size });
-          return res.end();
-        }
-        status = 206;
+  const r = await q('SELECT data FROM media WHERE file = $1', [file]);
+  if (!r.rows.length) { res.writeHead(404); return res.end('Not found'); }
+  const buf = Buffer.isBuffer(r.rows[0].data) ? r.rows[0].data : Buffer.from(r.rows[0].data);
+  const type = MIME_BY_EXT[path.extname(file).slice(1)];
+  let start = 0, end = buf.length - 1, status = 200;
+  const range = req.headers.range;
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (m && (m[1] !== '' || m[2] !== '')) {
+      if (m[1] === '') { start = Math.max(0, buf.length - Number(m[2])); }
+      else { start = Number(m[1]); if (m[2] !== '') end = Math.min(end, Number(m[2])); }
+      if (start > end || start >= buf.length) {
+        res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length });
+        return res.end();
       }
+      status = 206;
     }
-    const headers = {
-      'Content-Type': type,
-      'Content-Length': end - start + 1,
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'private, max-age=31536000, immutable',
-    };
-    if (status === 206) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + st.size;
-    res.writeHead(status, headers);
-    const stream = fs.createReadStream(full, { start, end });
-    stream.on('error', () => res.destroy());
-    stream.pipe(res);
-  });
+  }
+  const headers = {
+    'Content-Type': type,
+    'Content-Length': end - start + 1,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=31536000, immutable',
+  };
+  if (status === 206) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + buf.length;
+  res.writeHead(status, headers);
+  res.end(buf.subarray(start, end + 1));
+}
+
+// ---------- Messages ----------
+function rowToMsg(r) {
+  const m = { id: r.id, uid: r.user_id, name: r.name, ts: r.created_at };
+  if (r.deleted) { m.deleted = true; return m; }
+  m.text = r.text || '';
+  if (r.reply_id) {
+    m.reply = { id: r.reply_id, name: r.reply_name || '', text: r.reply_text || '' };
+    if (r.reply_deleted) m.reply.deleted = true;
+  }
+  if (r.media_file) {
+    m.media = { kind: r.media_kind, file: r.media_file, size: r.media_size || 0 };
+    if (r.media_kind === 'image') { m.media.w = r.media_w || 0; m.media.h = r.media_h || 0; }
+    else m.media.dur = r.media_dur || 0;
+  }
+  return m;
+}
+
+async function getHistory() {
+  const r = await q('SELECT * FROM messages ORDER BY seq DESC LIMIT $1', [MAX_KEEP]);
+  return r.rows.reverse().map(rowToMsg);
+}
+
+// Builds the small quoted preview that goes with a reply. Deleted messages can't be replied to.
+async function replyFor(replyId) {
+  if (!replyId) return null;
+  const r = await q('SELECT id, name, text, deleted, media_kind FROM messages WHERE id = $1', [replyId]);
+  const o = r.rows[0];
+  if (!o || o.deleted) return null;
+  const label = o.text || (o.media_kind ? (o.media_kind === 'image' ? 'Photo' : 'Voice note') : '');
+  return { id: o.id, name: o.name, text: label.slice(0, 140) };
+}
+
+async function addMessage(msg) {
+  const md = msg.media || {};
+  await q(
+    'INSERT INTO messages (id, user_id, name, text, created_at, reply_id, reply_name, reply_text, media_kind, media_file, media_w, media_h, media_dur, media_size) ' +
+    'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)',
+    [msg.id, msg.uid, msg.name, msg.text, msg.ts,
+      msg.reply ? msg.reply.id : null, msg.reply ? msg.reply.name : null, msg.reply ? msg.reply.text : null,
+      md.kind || null, md.file || null, md.w == null ? null : md.w, md.h == null ? null : md.h, md.dur == null ? null : md.dur, md.size == null ? null : md.size]
+  );
+  broadcast('message', msg);
+  // Keep only the newest MAX_KEEP messages (and their photos / voice notes).
+  try {
+    const r = await q('SELECT seq FROM messages ORDER BY seq DESC LIMIT 1 OFFSET $1', [MAX_KEEP]);
+    if (r.rows.length) {
+      const cut = r.rows[0].seq;
+      await q('DELETE FROM media WHERE file IN (SELECT media_file FROM messages WHERE seq <= $1 AND media_file IS NOT NULL)', [cut]);
+      await q('DELETE FROM messages WHERE seq <= $1', [cut]);
+    }
+  } catch (err) { console.error('Could not trim old messages:', err.code || err.message); }
 }
 
 // ---------- Live connections ----------
-const clients = new Set();
+const clients = new Set(); // { res, userId, hash, ready, queue }
 function sse(res, event, data) {
   res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
 }
 function broadcast(event, data) {
-  for (const res of clients) sse(res, event, data);
-}
-
-// The owner field is a hash of a secret kept in the sender's browser. It proves who may
-// delete a message and is never sent to other people.
-function pub(m) {
-  const { owner, ...rest } = m;
-  return rest;
-}
-function hashToken(t) {
-  return crypto.createHash('sha256').update('gist:' + t).digest('hex');
-}
-
-function codeOk(code) {
-  if (!ROOM_CODE) return true;
-  const a = crypto.createHash('sha256').update(String(code || '')).digest();
-  const b = crypto.createHash('sha256').update(ROOM_CODE).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-const hits = new Map();
-function limited(key, max) {
-  const now = Date.now();
-  const list = (hits.get(key) || []).filter((t) => now - t < 60000);
-  if (list.length >= max) { hits.set(key, list); return true; }
-  list.push(now);
-  hits.set(key, list);
-  return false;
-}
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, list] of hits) {
-    if (!list.some((t) => now - t < 60000)) hits.delete(key);
+  for (const c of clients) {
+    if (c.ready) sse(c.res, event, data);
+    else if (c.queue.length < 200) c.queue.push([event, data]); // sent right after this person's history
   }
-}, 60000).unref();
-
-function clientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (fwd) return String(fwd).split(',')[0].trim();
-  return req.socket.remoteAddress || 'unknown';
+}
+function broadcastOnline() {
+  broadcast('online', { count: new Set(Array.from(clients, (c) => c.userId)).size });
 }
 
-function clean(s, max) {
-  return String(s || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
-}
-
-function json(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) { reject(new Error('too large')); req.destroy(); return; }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
-}
-
-function header(req, name, max) {
-  let v = String(req.headers[name] || '');
-  try { v = decodeURIComponent(v); } catch (e) { v = ''; }
-  return clean(v, max);
-}
-
-function intIn(v, min, max) {
-  const n = Math.round(Number(v));
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0;
-}
-
-// Builds the small quoted preview that goes with a reply. Deleted messages can't be replied to.
-function replyFor(replyId) {
-  if (!replyId) return null;
-  const original = messages.find((m) => m.id === replyId);
-  if (!original || original.deleted) return null;
-  const label = original.text || (original.media ? (original.media.kind === 'image' ? 'Photo' : 'Voice note') : '');
-  return { id: original.id, name: original.name, text: label.slice(0, 140) };
-}
-
-function addMessage(msg) {
-  messages.push(msg);
-  if (messages.length > MAX_KEEP) {
-    messages.slice(0, messages.length - MAX_KEEP).forEach(dropMedia);
-    messages = messages.slice(-MAX_KEEP);
-  }
-  save();
-  broadcast('message', pub(msg));
-}
-
+// ---------- Server ----------
 const SECURITY = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
@@ -238,34 +437,107 @@ const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self'; base-uri 'none'; form-action 'self'",
 };
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
+  const route = req.method + ' ' + url.pathname;
   for (const k of Object.keys(SECURITY)) res.setHeader(k, SECURITY[k]);
 
   if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-    fs.readFile(PAGE_FILE, (err, html) => {
+    return fs.readFile(PAGE_FILE, (err, html) => {
       if (err) { res.writeHead(500); return res.end('Page missing'); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       res.end(html);
     });
-    return;
   }
 
-  if (req.method === 'GET' && url.pathname.startsWith('/media/')) {
-    // File names are long random IDs, so only people who were in the room can know them.
-    return serveMedia(req, res, url.pathname.slice(7));
-  }
-
-  if (req.method === 'GET' && url.pathname === '/config') {
+  if (route === 'GET /config') {
     return json(res, 200, { needsCode: !!ROOM_CODE, maxVoiceSeconds: MAX_VOICE_SECONDS });
   }
 
-  if (req.method === 'GET' && url.pathname === '/check') {
-    return codeOk(url.searchParams.get('code')) ? json(res, 200, { ok: true }) : json(res, 403, { error: 'wrong_code' });
+  const known = ['GET /me', 'GET /events', 'POST /signup', 'POST /login', 'POST /logout', 'POST /send', 'POST /upload', 'POST /delete'];
+  const isMedia = req.method === 'GET' && url.pathname.startsWith('/media/');
+  if (!known.includes(route) && !isMedia) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Not found');
+  }
+  if (!dbReady) return json(res, 503, { error: 'starting' });
+  if (req.method === 'POST' && !originOk(req)) return json(res, 403, { error: 'bad_origin' });
+
+  if (isMedia) return serveMedia(req, res, url.pathname.slice(7));
+
+  // ----- Sign up -----
+  if (route === 'POST /signup') {
+    if (limited('auth:' + clientIp(req), AUTH_MAX, AUTH_WINDOW)) return json(res, 429, { error: 'too_many' });
+    const data = await readJson(req, 4096);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    if (!codeOk(data.code)) return json(res, 403, { error: 'wrong_code' });
+    const username = String(data.username || '').trim();
+    const password = typeof data.password === 'string' ? data.password : '';
+    if (!USERNAME_RE.test(username)) return json(res, 400, { error: 'bad_username' });
+    if (password.length < 8) return json(res, 400, { error: 'short_password' });
+    if (password.length > 200) return json(res, 400, { error: 'long_password' });
+    const lower = username.toLowerCase();
+    const hash = await hashPassword(password);
+    let id;
+    try {
+      const r = await q('INSERT INTO users (username, username_lower, password_hash, created_at) VALUES ($1, $2, $3, $4) RETURNING id', [username, lower, hash, Date.now()]);
+      id = r.rows[0].id;
+    } catch (err) {
+      if (err && err.code === '23505') return json(res, 409, { error: 'username_taken' });
+      throw err;
+    }
+    const token = await createSession(id);
+    return json(res, 200, { user: { id, username } }, { 'Set-Cookie': cookieHeader(token, SESSION_MS / 1000) });
   }
 
-  if (req.method === 'GET' && url.pathname === '/events') {
-    if (!codeOk(url.searchParams.get('code'))) return json(res, 403, { error: 'wrong_code' });
+  // ----- Log in -----
+  if (route === 'POST /login') {
+    const ip = clientIp(req);
+    const data = await readJson(req, 4096);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    const username = String(data.username || '').trim();
+    const password = typeof data.password === 'string' ? data.password.slice(0, 200) : '';
+    const lower = username.toLowerCase().slice(0, 40);
+    if (countHits('auth:' + ip, AUTH_WINDOW) >= AUTH_MAX || countHits('authu:' + lower, AUTH_WINDOW) >= USER_FAIL_MAX) {
+      return json(res, 429, { error: 'too_many' });
+    }
+    const r = await q('SELECT id, username, password_hash FROM users WHERE username_lower = $1', [lower]);
+    const row = r.rows[0];
+    // Always do the same amount of hashing work, so timing doesn't reveal which usernames exist.
+    const ok = await verifyPassword(password, row ? row.password_hash : DUMMY_HASH);
+    if (!row || !ok) {
+      addHit('auth:' + ip);
+      addHit('authu:' + lower);
+      return json(res, 401, { error: 'bad_credentials' });
+    }
+    hits.delete('authu:' + lower);
+    const token = await createSession(row.id);
+    return json(res, 200, { user: { id: row.id, username: row.username } }, { 'Set-Cookie': cookieHeader(token, SESSION_MS / 1000) });
+  }
+
+  // ----- Log out -----
+  if (route === 'POST /logout') {
+    const token = getCookie(req, COOKIE_NAME);
+    if (/^[0-9a-f]{64}$/.test(token)) {
+      const hash = sha(token);
+      sessionCache.delete(hash);
+      await q('DELETE FROM sessions WHERE token_hash = $1', [hash]);
+      for (const c of Array.from(clients)) {
+        if (c.hash === hash) { clients.delete(c); try { c.res.end(); } catch (e) { /* ignore */ } }
+      }
+      broadcastOnline();
+    }
+    return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
+  }
+
+  // Everything below needs a valid login.
+  const auth = await authUser(req);
+  if (!auth) return json(res, 401, { error: 'login_required' });
+  const me = auth.user;
+
+  if (route === 'GET /me') return json(res, 200, { user: me });
+
+  if (route === 'GET /events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -273,58 +545,56 @@ const server = http.createServer(async (req, res) => {
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 3000\n\n');
-    sse(res, 'history', messages.map(pub));
-    clients.add(res);
-    broadcast('online', { count: clients.size });
+    const c = { res, userId: me.id, hash: auth.hash, ready: false, queue: [] };
+    clients.add(c);
     const beat = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => {
       clearInterval(beat);
-      clients.delete(res);
-      broadcast('online', { count: clients.size });
+      if (clients.delete(c)) broadcastOnline();
     });
+    broadcastOnline();
+    let history;
+    try { history = await getHistory(); } catch (err) {
+      clients.delete(c); clearInterval(beat); res.end();
+      throw err;
+    }
+    if (!clients.has(c)) return; // they left while we were loading
+    sse(res, 'history', history);
+    c.ready = true;
+    for (const [ev, d] of c.queue) sse(res, ev, d);
+    c.queue = [];
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/send') {
-    let data;
-    try { data = JSON.parse((await readBody(req, 4096)).toString('utf8')); } catch (e) { return json(res, 400, { error: 'bad_request' }); }
-    if (!data || typeof data !== 'object') return json(res, 400, { error: 'bad_request' });
-    if (!codeOk(data.code)) return json(res, 403, { error: 'wrong_code' });
-    const name = clean(data.name, MAX_NAME);
+  if (route === 'POST /send') {
+    const data = await readJson(req, 4096);
+    if (!data) return json(res, 400, { error: 'bad_request' });
     const text = clean(data.text, MAX_TEXT);
-    const cid = clean(data.cid, 64);
-    const token = clean(data.token, 128);
-    if (!name || !text || !cid) return json(res, 400, { error: 'bad_request' });
-    if (limited(clientIp(req), RATE_LIMIT)) return json(res, 429, { error: 'slow_down' });
-    const msg = { id: crypto.randomUUID(), cid, name, text, ts: Date.now() };
-    if (token.length >= 16) msg.owner = hashToken(token);
-    const reply = replyFor(clean(data.replyTo, 64));
+    if (!text) return json(res, 400, { error: 'bad_request' });
+    if (limited('msg:' + me.id, RATE_LIMIT, 60000) || limited('msgip:' + clientIp(req), RATE_LIMIT * 3, 60000)) return json(res, 429, { error: 'slow_down' });
+    // The name always comes from the logged-in account, never from the browser.
+    const msg = { id: crypto.randomUUID(), uid: me.id, name: me.username, text, ts: Date.now() };
+    const reply = await replyFor(clean(data.replyTo, 64));
     if (reply) msg.reply = reply;
-    addMessage(msg);
+    await addMessage(msg);
     return json(res, 200, { ok: true });
   }
 
   // Photos and voice notes. The file itself is the request body; the details travel in headers.
-  if (req.method === 'POST' && url.pathname === '/upload') {
-    if (!codeOk(header(req, 'x-room-code', 100))) return json(res, 403, { error: 'wrong_code' });
+  if (route === 'POST /upload') {
     const declared = Number(req.headers['content-length']);
     if (!declared || declared > Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES)) {
       res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
       return res.end('{"error":"too_large"}');
     }
-    if (limited('up:' + clientIp(req), UPLOAD_LIMIT)) { req.resume(); return json(res, 429, { error: 'slow_down' }); }
+    if (limited('up:' + me.id, UPLOAD_LIMIT, 60000)) { req.resume(); return json(res, 429, { error: 'slow_down' }); }
     let body;
     try { body = await readBody(req, Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES)); } catch (e) { return; }
-    const name = header(req, 'x-name', MAX_NAME);
-    const cid = header(req, 'x-cid', 64);
-    const token = header(req, 'x-token', 128);
-    if (!name || !cid) return json(res, 400, { error: 'bad_request' });
     const type = sniff(body);
     if (!type) return json(res, 415, { error: 'unsupported_type' });
     if (body.length > (type.kind === 'image' ? MAX_IMAGE_BYTES : MAX_VOICE_BYTES)) return json(res, 413, { error: 'too_large' });
     const file = crypto.randomUUID() + '.' + type.ext;
-    try { await fs.promises.writeFile(path.join(UPLOAD_DIR, file), body); } catch (e) { return json(res, 500, { error: 'save_failed' }); }
-    const msg = { id: crypto.randomUUID(), cid, name, text: header(req, 'x-caption', MAX_TEXT), ts: Date.now() };
+    const msg = { id: crypto.randomUUID(), uid: me.id, name: me.username, text: header(req, 'x-caption', MAX_TEXT), ts: Date.now() };
     msg.media = { kind: type.kind, file, size: body.length };
     if (type.kind === 'image') {
       msg.media.w = intIn(req.headers['x-width'], 0, 10000);
@@ -333,53 +603,58 @@ const server = http.createServer(async (req, res) => {
       msg.media.dur = intIn(req.headers['x-duration'], 0, MAX_VOICE_SECONDS + 5);
       msg.text = ''; // voice notes carry no caption
     }
-    if (token.length >= 16) msg.owner = hashToken(token);
-    const reply = replyFor(header(req, 'x-reply-to', 64));
+    const reply = await replyFor(header(req, 'x-reply-to', 64));
     if (reply) msg.reply = reply;
-    addMessage(msg);
+    await q('INSERT INTO media (file, data, size, created_at) VALUES ($1, $2, $3, $4)', [file, body, body.length, Date.now()]);
+    try {
+      await addMessage(msg);
+    } catch (err) {
+      await q('DELETE FROM media WHERE file = $1', [file]).catch(() => {});
+      throw err;
+    }
     return json(res, 200, { ok: true });
   }
 
-  if (req.method === 'POST' && url.pathname === '/delete') {
-    let data;
-    try { data = JSON.parse((await readBody(req, 2048)).toString('utf8')); } catch (e) { return json(res, 400, { error: 'bad_request' }); }
-    if (!data || typeof data !== 'object') return json(res, 400, { error: 'bad_request' });
-    if (!codeOk(data.code)) return json(res, 403, { error: 'wrong_code' });
-    if (limited('del:' + clientIp(req), RATE_LIMIT)) return json(res, 429, { error: 'slow_down' });
+  if (route === 'POST /delete') {
+    const data = await readJson(req, 2048);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    if (limited('del:' + me.id, RATE_LIMIT, 60000)) return json(res, 429, { error: 'slow_down' });
     const id = clean(data.id, 64);
-    const token = clean(data.token, 128);
-    const m = messages.find((x) => x.id === id);
+    const r = await q('SELECT user_id, deleted, media_file FROM messages WHERE id = $1', [id]);
+    const m = r.rows[0];
     if (!m) return json(res, 404, { error: 'not_found' });
+    if (m.user_id !== me.id) return json(res, 403, { error: 'not_yours' });
     if (m.deleted) return json(res, 200, { ok: true });
-    const given = Buffer.from(hashToken(token));
-    const owner = Buffer.from(m.owner || '');
-    if (token.length < 16 || given.length !== owner.length || !crypto.timingSafeEqual(given, owner)) {
-      return json(res, 403, { error: 'not_yours' });
-    }
-    dropMedia(m);
     // Keep a small "deleted" marker so replies and ordering still make sense, but erase the content.
-    const tomb = { id: m.id, cid: m.cid, name: m.name, ts: m.ts, deleted: true };
-    messages[messages.indexOf(m)] = tomb;
+    await q('UPDATE messages SET deleted = 1, text = \'\', reply_id = NULL, reply_name = NULL, reply_text = NULL, media_kind = NULL, media_file = NULL, media_w = NULL, media_h = NULL, media_dur = NULL, media_size = NULL WHERE id = $1', [id]);
+    if (m.media_file) await q('DELETE FROM media WHERE file = $1', [m.media_file]);
     // Quoted previews of this message inside other messages are blanked too.
-    for (const other of messages) {
-      if (other.reply && other.reply.id === id) other.reply = { id, name: other.reply.name, text: '', deleted: true };
-    }
-    save();
+    await q('UPDATE messages SET reply_text = \'\', reply_deleted = 1 WHERE reply_id = $1', [id]);
     broadcast('delete', { id });
     return json(res, 200, { ok: true });
   }
+}
 
-  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('Not found');
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((err) => {
+    // Never log request bodies: they can contain passwords.
+    console.error('Request failed (' + req.method + ' ' + String(req.url).split('?')[0] + '):', err && (err.code || err.message));
+    if (!res.headersSent) json(res, 503, { error: 'server_busy' });
+    else res.end();
+  });
 });
 
 server.listen(PORT, () => {
-  console.log('Gist Room is running on port ' + PORT + (ROOM_CODE ? ' (room code required)' : ''));
+  console.log('Gist Room is running on port ' + PORT + (ROOM_CODE ? ' (room code required to sign up)' : ''));
+  initDb();
 });
 
 function shutdown() {
-  try { fs.writeFileSync(DATA_FILE, JSON.stringify(messages)); } catch (e) { /* ignore */ }
-  process.exit(0);
+  server.close();
+  for (const c of clients) { try { c.res.end(); } catch (e) { /* ignore */ } }
+  const done = () => process.exit(0);
+  pool.end().then(done, done);
+  setTimeout(done, 5000).unref();
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
