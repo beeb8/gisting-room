@@ -69,6 +69,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 #join label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
 #join input { font: inherit; font-weight: 400; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .err { color: var(--danger); font-size: 0.85rem; min-height: 1.2em; margin: 0; }
+#join .err { color: var(--danger); }
+#join .hint { font-size: 0.8rem; }
+#join .hint:empty { display: none; }
+.tabs { display: flex; gap: 6px; }
+.tab { flex: 1; font-size: 0.9rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 6px 14px; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
+.boot { margin: auto; color: var(--muted); text-align: center; }
 
 /* Chat */
 #chat { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
@@ -149,20 +156,30 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     <div class="head-right" id="headRight" hidden>
       <span id="status" aria-live="polite">Connecting…</span>
       <button id="copyLink" class="ghost" type="button">Copy invite link</button>
-      <button id="leaveBtn" class="ghost" type="button">Leave</button>
+      <button id="logoutBtn" class="ghost" type="button">Log out</button>
     </div>
   </header>
 
-  <form id="join" autocomplete="off">
-    <p>Pick a name and jump in. No account needed.</p>
-    <label for="nameInput">Your name
-      <input id="nameInput" type="text" maxlength="24" required placeholder="e.g. Tunde">
+  <p id="boot" class="boot" role="status">Connecting…</p>
+
+  <form id="join" hidden>
+    <p>Log in or create a free account to join the chat.</p>
+    <div class="tabs" role="tablist" aria-label="Account">
+      <button id="tabLogin" class="tab" type="button" role="tab" aria-selected="true">Log in</button>
+      <button id="tabSignup" class="tab" type="button" role="tab" aria-selected="false">Sign up</button>
+    </div>
+    <label for="userInput">Username
+      <input id="userInput" type="text" maxlength="20" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. tunde_22">
+    </label>
+    <label for="passInput">Password
+      <input id="passInput" type="password" maxlength="200" required autocomplete="current-password">
     </label>
     <label for="codeInput" id="codeLabel" hidden>Room code
-      <input id="codeInput" type="password" maxlength="100" placeholder="Ask the person who invited you">
+      <input id="codeInput" type="password" maxlength="100" autocomplete="off" placeholder="Ask the person who invited you">
     </label>
+    <p id="authHint" class="hint"></p>
     <p id="joinErr" class="err" role="alert"></p>
-    <button class="primary" type="submit">Join the room</button>
+    <button id="authSubmit" class="primary" type="submit">Log in</button>
   </form>
 
   <div id="chat" hidden>
@@ -207,11 +224,12 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var joinForm = $('join'), chat = $('chat'), headRight = $('headRight');
-  var nameInput = $('nameInput'), codeInput = $('codeInput'), codeLabel = $('codeLabel'), joinErr = $('joinErr');
+  var userInput = $('userInput'), passInput = $('passInput'), codeInput = $('codeInput'), codeLabel = $('codeLabel'), joinErr = $('joinErr');
+  var boot = $('boot'), tabLogin = $('tabLogin'), tabSignup = $('tabSignup'), authSubmit = $('authSubmit');
   var log = $('log'), notice = $('notice'), input = $('input'), sendBtn = $('send'), status = $('status');
   var attachBtn = $('attachBtn'), micBtn = $('micBtn'), fileInput = $('fileInput'), composer = $('composer');
 
-  var name = '', code = '', needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
+  var me = null, mode = 'login', authBusy = false, needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
   var pending = null, busy = false, rec = null, nowPlaying = null, maxVoice = 120;
   var MAX_IMG = 2800000;
   var shown = {}, hasRendered = false;
@@ -219,20 +237,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
   function load(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
 
-  var cid = load('gist_cid');
-  if (!cid) {
-    cid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + String(Date.now());
-    store('gist_cid', cid);
-  }
-  // A private key that stays in this browser. It proves you sent a message, so only you can delete it.
-  var token = load('gist_token');
-  if (!token) {
-    var bytes = new Uint8Array(24);
-    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
-    else for (var b = 0; b < bytes.length; b++) bytes[b] = Math.floor(Math.random() * 256);
-    token = Array.prototype.map.call(bytes, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
-    store('gist_token', token);
-  }
+  function draftKey() { return 'gist_draft_' + (me ? me.id : ''); }
 
   function setNotice(text, bad) { notice.textContent = text || ''; notice.className = 'notice' + (bad ? ' bad' : ''); }
   function setStatus() {
@@ -355,8 +360,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       frag.appendChild(day);
       last = null;
     }
-    var grouped = last && last.cid === m.cid && last.name === m.name && m.ts - last.ts < 5 * 60 * 1000;
-    var mine = m.cid === cid;
+    var grouped = last && last.uid === m.uid && m.ts - last.ts < 5 * 60 * 1000;
+    var mine = !!me && m.uid === me.id;
     var row = document.createElement('div');
     row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? '' : ' first');
     row.dataset.id = m.id || '';
@@ -494,15 +499,15 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     fetch('/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: m.id, token: token, code: code })
+      body: JSON.stringify({ id: m.id })
     }).then(function (r) {
       if (r.ok) return; // the room hears about it through the live connection
       btn.disabled = false;
       btn.textContent = 'Delete';
       btn.classList.remove('confirm');
       return r.json().catch(function () { return {}; }).then(function (d) {
-        if (d.error === 'not_yours') setNotice("Messages sent before deleting was added can't be removed.", true);
-        else if (d.error === 'wrong_code') setNotice('The room code changed. Reload the page and enter the new code.', true);
+        if (r.status === 401) sessionEnded();
+        else if (d.error === 'not_yours') setNotice('You can only delete your own messages.', true);
         else if (r.status === 429) setNotice('Slow down a little, then try again.', true);
         else setNotice('Could not delete the message. Try again.', true);
       });
@@ -540,7 +545,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   /* ---------- Replies ---------- */
   function setReply(m) {
-    replyTo = { id: m.id, name: m.cid === cid ? 'yourself' : m.name };
+    replyTo = { id: m.id, name: me && m.uid === me.id ? 'yourself' : m.name };
     var t = $('replyText');
     t.textContent = '';
     var who = document.createElement('b');
@@ -568,11 +573,19 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   /* ---------- Connection ---------- */
   function parse(e) { try { return JSON.parse(e.data); } catch (err) { return null; } }
 
+  // If the live connection was refused, find out whether the login ended or the server is just busy.
+  function retryLater() { setTimeout(function () { if (me && es && es.readyState === 2) connect(); }, 3000); }
+  function verifySession() {
+    fetch('/me').then(function (r) {
+      if (r.status === 401) sessionEnded(); else retryLater();
+    }).catch(retryLater);
+  }
+
   function connect() {
     if (es) es.close();
-    es = new EventSource('/events?code=' + encodeURIComponent(code));
+    es = new EventSource('/events');
     es.onopen = function () { connected = true; setStatus(); };
-    es.onerror = function () { connected = false; setStatus(); };
+    es.onerror = function () { connected = false; setStatus(); if (es && es.readyState === 2) verifySession(); };
     es.addEventListener('history', function (e) {
       var list = parse(e);
       if (!Array.isArray(list)) return;
@@ -589,7 +602,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       if (!m || typeof m.text !== 'string') return;
       if (m.id && shown[m.id]) return;
       var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
-      appendMsg(m, near || m.cid === cid);
+      appendMsg(m, near || (me && m.uid === me.id));
     });
     es.addEventListener('delete', function (e) {
       var d = parse(e);
@@ -601,31 +614,77 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     });
   }
 
-  function enter() {
+  function enter(user) {
+    me = user;
+    boot.hidden = true;
     joinForm.hidden = true;
     chat.hidden = false;
     headRight.hidden = false;
+    $('logoutBtn').setAttribute('aria-label', 'Log out of ' + user.username);
     showEmpty();
     connect();
-    input.value = load('gist_draft');
+    input.value = load(draftKey());
     autosize();
     input.focus();
   }
 
+  var AUTH_ERRORS = {
+    username_taken: 'That username is taken. Try another one.',
+    bad_username: 'Usernames are 3 to 20 characters: letters, numbers and underscores only.',
+    short_password: 'Your password must be at least 8 characters.',
+    long_password: 'That password is too long (200 characters at most).',
+    bad_credentials: 'Wrong username or password.',
+    wrong_code: 'That room code is not right. Check it and try again.',
+    too_many: 'Too many attempts. Wait a few minutes and try again.',
+    starting: 'The room is waking up. Try again in a few seconds.',
+    server_busy: 'The server is busy. Try again in a few seconds.',
+    bad_origin: 'Something went wrong. Reload the page and try again.'
+  };
+
+  function setMode(m) {
+    mode = m;
+    tabLogin.setAttribute('aria-selected', m === 'login' ? 'true' : 'false');
+    tabSignup.setAttribute('aria-selected', m === 'signup' ? 'true' : 'false');
+    authSubmit.textContent = m === 'login' ? 'Log in' : 'Create account';
+    codeLabel.hidden = !(m === 'signup' && needsCode);
+    codeInput.required = m === 'signup' && needsCode;
+    passInput.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+    $('authHint').textContent = m === 'signup' ? 'Username: 3 to 20 letters, numbers or underscores. Password: at least 8 characters.' : '';
+    joinErr.textContent = '';
+  }
+  tabLogin.addEventListener('click', function () { setMode('login'); });
+  tabSignup.addEventListener('click', function () { setMode('signup'); });
+
   joinForm.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    name = nameInput.value.trim();
-    code = codeInput.value;
+    if (authBusy) return;
+    var username = userInput.value.trim(), password = passInput.value;
     joinErr.textContent = '';
-    if (!name) { joinErr.textContent = 'Enter a name to join.'; return; }
-    store('gist_name', name);
-    fetch('/check?code=' + encodeURIComponent(code)).then(function (r) {
-      if (r.status === 403) { joinErr.textContent = 'That room code is not right. Check it and try again.'; return; }
-      if (!r.ok) throw new Error('bad status');
-      if (needsCode) store('gist_code', code);
-      enter();
+    if (mode === 'signup') {
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) { joinErr.textContent = AUTH_ERRORS.bad_username; return; }
+      if (password.length < 8) { joinErr.textContent = AUTH_ERRORS.short_password; return; }
+    } else if (!username || !password) {
+      joinErr.textContent = 'Enter your username and password.';
+      return;
+    }
+    authBusy = true;
+    authSubmit.disabled = true;
+    var body = { username: username, password: password };
+    if (mode === 'signup' && needsCode) body.code = codeInput.value;
+    fetch(mode === 'signup' ? '/signup' : '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.ok && d.user) { passInput.value = ''; codeInput.value = ''; enter(d.user); return; }
+        joinErr.textContent = AUTH_ERRORS[d.error] || (r.status === 429 ? AUTH_ERRORS.too_many : 'Something went wrong. Try again.');
+      });
     }).catch(function () {
       joinErr.textContent = 'Could not reach the room. Check your connection and try again.';
+    }).then(function () {
+      authBusy = false;
+      authSubmit.disabled = false;
     });
   });
 
@@ -640,7 +699,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   function autosize() {
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 140) + 'px';
-    store('gist_draft', input.value || null); // unsent text survives a reload
+    if (me) store(draftKey(), input.value || null); // unsent text survives a reload
   }
   input.addEventListener('input', autosize);
   input.addEventListener('keydown', function (ev) {
@@ -650,7 +709,9 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   function failNotice(status) {
     if (status === 429) setNotice('Slow down a little, then send again.', true);
-    else if (status === 403) setNotice('The room code changed. Reload the page and enter the new code.', true);
+    else if (status === 401) sessionEnded();
+    else if (status === 403) setNotice('Something went wrong. Reload the page and try again.', true);
+    else if (status === 503) setNotice('The server is busy. Try again in a few seconds.', true);
     else if (status === 413) setNotice('That file is too large to send.', true);
     else if (status === 415) setNotice('That file type is not supported.', true);
     else setNotice('Message not sent. Try again.', true);
@@ -662,10 +723,6 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     setNotice(info.dur ? 'Sending voice note…' : 'Sending photo…');
     var h = {
       'Content-Type': blob.type || 'application/octet-stream',
-      'x-room-code': encodeURIComponent(code),
-      'x-name': encodeURIComponent(name),
-      'x-cid': encodeURIComponent(cid),
-      'x-token': token,
       'x-reply-to': replyTo ? replyTo.id : ''
     };
     if (info.caption) h['x-caption'] = encodeURIComponent(info.caption);
@@ -704,7 +761,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     fetch('/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, text: text, cid: cid, token: token, code: code, replyTo: replyTo ? replyTo.id : '' })
+      body: JSON.stringify({ text: text, replyTo: replyTo ? replyTo.id : '' })
     }).then(function (r) {
       if (r.ok) { input.value = ''; autosize(); clearReply(); return; }
       failNotice(r.status);
@@ -883,29 +940,40 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   window.addEventListener('pageshow', function (e) { if (e.persisted) wake(); });
   window.addEventListener('online', wake);
 
-  function leave() {
+  // Back to the sign-in screen. Unsent drafts are kept per account unless the person logged out on purpose.
+  function resetToAuth(message, forgetDraft) {
     if (rec) cancelRecording();
     if (nowPlaying) nowPlaying.pause();
     if (es) { es.close(); es = null; }
     clearPending();
     clearReply();
-    store('gist_name', null);
-    store('gist_code', null);
-    store('gist_draft', null);
-    name = ''; code = ''; last = null; shown = {}; hasRendered = false; connected = false; online = 0;
+    if (forgetDraft && me) store(draftKey(), null);
+    me = null; last = null; shown = {}; hasRendered = false; connected = false; online = 0;
     log.textContent = '';
     input.value = '';
     autosize();
     setNotice('');
     chat.hidden = true;
     headRight.hidden = true;
+    boot.hidden = true;
     joinForm.hidden = false;
-    joinErr.textContent = '';
-    nameInput.value = '';
-    codeInput.value = '';
-    nameInput.focus();
+    passInput.value = '';
+    setMode('login');
+    joinErr.textContent = message || '';
+    userInput.focus();
   }
-  $('leaveBtn').addEventListener('click', leave);
+  function sessionEnded() { if (me) resetToAuth('Your session ended. Please log in again.', false); }
+
+  $('logoutBtn').addEventListener('click', function () {
+    var btn = $('logoutBtn');
+    btn.disabled = true;
+    fetch('/logout', { method: 'POST' }).then(function (r) {
+      if (!r.ok) throw new Error('logout failed');
+      resetToAuth('', true);
+    }).catch(function () {
+      setNotice('Could not log out. Check your connection and try again.', true);
+    }).then(function () { btn.disabled = false; });
+  });
 
   $('copyLink').addEventListener('click', function () {
     var btn = $('copyLink');
@@ -915,28 +983,34 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     } catch (e) { done('Copy failed'); }
   });
 
-  // If this browser has joined before, go straight back into the room.
-  var savedName = load('gist_name');
-  nameInput.value = savedName;
-  if (savedName) joinForm.hidden = true;
-  fetch('/config').then(function (r) { return r.json(); }).then(function (c) {
-    needsCode = !!c.needsCode;
-    if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
-    codeLabel.hidden = !needsCode;
-    codeInput.required = needsCode;
-    if (needsCode) codeInput.value = load('gist_code');
-    if (!savedName) return;
-    name = savedName;
-    code = needsCode ? load('gist_code') : '';
-    return fetch('/check?code=' + encodeURIComponent(code)).then(function (r) {
-      if (r.status === 403) { joinForm.hidden = false; joinErr.textContent = 'Enter the room code to continue.'; return; }
-      if (!r.ok) throw new Error('bad status');
-      enter();
+  // On load: if the login cookie is still good, go straight into the chat. Otherwise show the sign-in screen.
+  // A sleeping server can take a while to answer, so keep trying for a bit.
+  function bootstrap(attempt) {
+    Promise.all([
+      fetch('/config').then(function (r) { return r.json(); }),
+      fetch('/me').then(function (r) {
+        if (r.status === 401) return null;
+        if (!r.ok) throw new Error('not ready');
+        return r.json();
+      })
+    ]).then(function (res) {
+      var c = res[0], d = res[1];
+      needsCode = !!c.needsCode;
+      if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
+      boot.hidden = true;
+      setMode('login');
+      if (d && d.user) enter(d.user);
+      else { joinForm.hidden = false; userInput.focus(); }
+    }).catch(function () {
+      if (attempt < 25) {
+        boot.textContent = 'Waking up the room… this can take up to a minute.';
+        setTimeout(function () { bootstrap(attempt + 1); }, 2500);
+      } else {
+        boot.textContent = 'Could not reach the room. Reload the page to try again.';
+      }
     });
-  }).catch(function () {
-    joinForm.hidden = false;
-    joinErr.textContent = 'Could not reach the room. Check your connection and try again.';
-  });
+  }
+  bootstrap(0);
 })();
 </script>
 </body>
