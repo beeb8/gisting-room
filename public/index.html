@@ -75,6 +75,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .tabs { display: flex; gap: 6px; }
 .tab { flex: 1; font-size: 0.9rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 6px 14px; }
 .tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
+#join .switch { text-align: center; font-size: 0.9rem; }
+.linkbtn { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; }
 .boot { margin: auto; color: var(--muted); text-align: center; }
 
 /* Chat */
@@ -180,6 +182,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     <p id="authHint" class="hint"></p>
     <p id="joinErr" class="err" role="alert"></p>
     <button id="authSubmit" class="primary" type="submit">Log in</button>
+    <p class="switch"><span id="switchText">New here?</span> <button id="switchBtn" class="linkbtn" type="button">Create an account</button></p>
   </form>
 
   <div id="chat" hidden>
@@ -649,11 +652,20 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     codeLabel.hidden = !(m === 'signup' && needsCode);
     codeInput.required = m === 'signup' && needsCode;
     passInput.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+    $('switchText').textContent = m === 'login' ? 'New here?' : 'Already have an account?';
+    $('switchBtn').textContent = m === 'login' ? 'Create an account' : 'Log in';
     $('authHint').textContent = m === 'signup' ? 'Username: 3 to 20 letters, numbers or underscores. Password: at least 8 characters.' : '';
     joinErr.textContent = '';
   }
   tabLogin.addEventListener('click', function () { setMode('login'); });
   tabSignup.addEventListener('click', function () { setMode('signup'); });
+  $('switchBtn').addEventListener('click', function () { setMode(mode === 'login' ? 'signup' : 'login'); userInput.focus(); });
+  // A link ending in #signup (or #login) opens that tab directly.
+  function modeFromHash() {
+    if (location.hash === '#signup') setMode('signup');
+    else if (location.hash === '#login') setMode('login');
+  }
+  window.addEventListener('hashchange', function () { if (!joinForm.hidden) modeFromHash(); });
 
   joinForm.addEventListener('submit', function (ev) {
     ev.preventDefault();
@@ -979,7 +991,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     var btn = $('copyLink');
     function done(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = 'Copy invite link'; }, 2000); }
     try {
-      navigator.clipboard.writeText(location.origin + '/').then(function () { done('Link copied'); }, function () { done('Copy failed'); });
+      navigator.clipboard.writeText(location.origin + '/#signup').then(function () { done('Link copied'); }, function () { done('Copy failed'); });
     } catch (e) { done('Copy failed'); }
   });
 
@@ -999,6 +1011,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
       boot.hidden = true;
       setMode('login');
+      modeFromHash();
       if (d && d.user) enter(d.user);
       else { joinForm.hidden = false; userInput.focus(); }
     }).catch(function () {
