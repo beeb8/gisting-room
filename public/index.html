@@ -51,9 +51,15 @@ body {
 }
 .app { max-width: 760px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 h1 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; letter-spacing: -0.01em; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .head-right { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; justify-content: flex-end; }
-#status { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+#status { font: inherit; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; background: none; border: 0; padding: 0; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.who-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 180px; max-width: 80vw; max-height: 50vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
+.who-title { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.who-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.who-panel li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.typing { font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
 button { font: inherit; cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ghost { font-size: 0.85rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
@@ -123,6 +129,33 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 .flash .bubble { animation: flash 1.4s ease-out; }
 @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 
+/* Reactions */
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; }
+.mine .reacts { justify-content: flex-end; }
+.chip { font: inherit; font-size: 0.78rem; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+.chip.me { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: rgba(127, 127, 127, 0.14); }
+.picker { align-self: flex-start; display: flex; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 6px; }
+.mine .picker { align-self: flex-end; }
+.picker button { font-size: 1.2rem; line-height: 1; background: none; border: 0; padding: 4px; border-radius: 8px; }
+
+/* Account dialog */
+.overlay { position: fixed; inset: 0; z-index: 9; display: flex; align-items: flex-start; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.6); overflow-y: auto; }
+.card { width: 100%; max-width: 400px; margin: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; }
+.card h3 { margin: 0; font-size: 1rem; }
+.card form { display: flex; flex-direction: column; gap: 12px; }
+.card label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+.card input { font: inherit; font-weight: 400; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.card hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.card p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.err.ok { color: var(--accent); }
+.xbtn { font-size: 1.6rem; line-height: 1; color: var(--muted); background: none; border: 0; padding: 0 6px; }
+.danger-btn { font-weight: 600; color: var(--bg); background: var(--danger); border: 0; border-radius: 12px; padding: 10px 18px; }
+.danger-btn:disabled { opacity: 0.5; cursor: default; }
+
 /* Photos */
 .photo { display: block; padding: 0; border: 0; background: none; border-radius: 10px; overflow: hidden; line-height: 0; }
 .photo img { display: block; max-width: min(300px, 70vw); height: auto; border-radius: 10px; background: rgba(127, 127, 127, 0.18); }
@@ -156,9 +189,14 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   <header>
     <h1>Gist Room</h1>
     <div class="head-right" id="headRight" hidden>
-      <span id="status" aria-live="polite">Connecting…</span>
+      <button id="status" type="button" aria-expanded="false" aria-controls="whoPanel">Connecting…</button>
       <button id="copyLink" class="ghost" type="button">Copy invite link</button>
+      <button id="accountBtn" class="ghost" type="button">Account</button>
       <button id="logoutBtn" class="ghost" type="button">Log out</button>
+    </div>
+    <div id="whoPanel" class="who-panel" hidden>
+      <div class="who-title">Here now</div>
+      <ul id="whoList"></ul>
     </div>
   </header>
 
@@ -187,6 +225,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   <div id="chat" hidden>
     <div id="log" role="log" aria-live="polite" aria-label="Messages"></div>
+    <div id="typing" class="typing"></div>
     <div id="notice" class="notice" aria-live="polite"></div>
     <div id="replyBar" class="bar" hidden>
       <div class="rtext" id="replyText"></div>
@@ -221,6 +260,41 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 <div id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
   <img id="lightboxImg" alt="">
   <button id="lightboxClose" type="button" aria-label="Close photo">&times;</button>
+</div>
+
+<div id="account" class="overlay" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="accTitle">
+    <div class="card-head">
+      <h2 id="accTitle">Your account</h2>
+      <button id="accClose" class="xbtn" type="button" aria-label="Close">&times;</button>
+    </div>
+    <p id="accWho" class="muted"></p>
+    <form id="pwForm" autocomplete="off">
+      <h3>Change password</h3>
+      <label for="pwCurrent">Current password
+        <input id="pwCurrent" type="password" maxlength="200" autocomplete="current-password" required>
+      </label>
+      <label for="pwNew">New password
+        <input id="pwNew" type="password" maxlength="200" autocomplete="new-password" required>
+      </label>
+      <label for="pwNew2">Repeat new password
+        <input id="pwNew2" type="password" maxlength="200" autocomplete="new-password" required>
+      </label>
+      <p class="muted small">You stay logged in here. Every other device is logged out.</p>
+      <p id="pwMsg" class="err" role="alert"></p>
+      <button id="pwSubmit" class="primary" type="submit">Change password</button>
+    </form>
+    <hr>
+    <form id="delForm" autocomplete="off">
+      <h3>Delete account</h3>
+      <p class="muted small">This permanently deletes your account and erases all your messages, photos and voice notes for everyone. It cannot be undone.</p>
+      <label for="delPass">Your password
+        <input id="delPass" type="password" maxlength="200" autocomplete="current-password" required>
+      </label>
+      <p id="delMsg" class="err" role="alert"></p>
+      <button id="delBtn" class="danger-btn" type="submit">Delete my account</button>
+    </form>
+  </div>
 </div>
 
 <script>
@@ -290,6 +364,9 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (!$('lightbox').hidden) closeLightbox();
+      else if (!$('account').hidden) closeAccount();
+      else if (openPicker) closePicker();
+      else if (!whoPanel.hidden) closeWho();
       else if (rec) cancelRecording();
     }
   });
@@ -351,6 +428,112 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     return wrap;
   }
 
+  /* ---------- Reactions ---------- */
+  var EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+  var openPicker = null;
+
+  // map looks like { "👍": [[userId, name], ...] }
+  function renderReacts(el, id, map) {
+    el.textContent = '';
+    var any = false;
+    EMOJIS.forEach(function (emoji) {
+      var users = map && map[emoji];
+      if (!users || !users.length) return;
+      any = true;
+      var mineHere = !!me && users.some(function (u) { return u[0] === me.id; });
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip' + (mineHere ? ' me' : '');
+      chip.textContent = emoji + ' ' + users.length;
+      chip.title = users.map(function (u) { return u[1]; }).join(', ');
+      chip.setAttribute('aria-pressed', mineHere ? 'true' : 'false');
+      chip.setAttribute('aria-label', emoji + ', ' + users.length + (users.length === 1 ? ' person' : ' people') + (mineHere ? ', including you' : ''));
+      chip.addEventListener('click', function () { sendReaction(id, emoji); });
+      el.appendChild(chip);
+    });
+    el.hidden = !any;
+  }
+
+  function sendReaction(id, emoji) {
+    fetch('/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, emoji: emoji })
+    }).then(function (r) {
+      if (r.status === 401) sessionEnded();
+      else if (!r.ok) setNotice('Could not add the reaction. Try again.', true);
+    }).catch(function () { setNotice('Could not add the reaction. Check your connection.', true); });
+  }
+
+  function closePicker() { if (openPicker) { openPicker.hidden = true; openPicker = null; } }
+  function togglePicker(p) {
+    if (openPicker === p) { closePicker(); return; }
+    closePicker();
+    p.hidden = false;
+    openPicker = p;
+  }
+  function buildPicker(id) {
+    var p = document.createElement('div');
+    p.className = 'picker';
+    p.hidden = true;
+    p.setAttribute('role', 'group');
+    p.setAttribute('aria-label', 'Choose a reaction');
+    EMOJIS.forEach(function (emoji) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = emoji;
+      b.setAttribute('aria-label', 'React with ' + emoji);
+      b.addEventListener('click', function () { closePicker(); sendReaction(id, emoji); });
+      p.appendChild(b);
+    });
+    return p;
+  }
+
+  /* ---------- Who is here, who is typing ---------- */
+  var whoPanel = $('whoPanel'), whoList = $('whoList'), onlineUsers = [];
+  var typers = {}, lastTypingSent = 0;
+
+  function renderWho() {
+    whoList.textContent = '';
+    onlineUsers.forEach(function (u) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.setAttribute('aria-hidden', 'true');
+      var nm = document.createElement('span');
+      nm.textContent = u.name + (me && u.id === me.id ? ' (you)' : '');
+      li.appendChild(dot);
+      li.appendChild(nm);
+      whoList.appendChild(li);
+    });
+  }
+  function closeWho() { whoPanel.hidden = true; status.setAttribute('aria-expanded', 'false'); }
+  status.addEventListener('click', function () {
+    if (!connected) return;
+    var opening = whoPanel.hidden;
+    whoPanel.hidden = !opening;
+    status.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (opening) renderWho();
+  });
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (openPicker && !openPicker.contains(t) && !(t.classList && t.classList.contains('react-btn'))) closePicker();
+    if (!whoPanel.hidden && !whoPanel.contains(t) && t !== status) closeWho();
+  });
+
+  function renderTyping() {
+    var now = Date.now(), names = [];
+    Object.keys(typers).forEach(function (k) {
+      if (typers[k].until <= now) delete typers[k]; else names.push(typers[k].name);
+    });
+    var text = '';
+    if (names.length === 1) text = names[0] + ' is typing…';
+    else if (names.length === 2) text = names[0] + ' and ' + names[1] + ' are typing…';
+    else if (names.length > 2) text = 'Several people are typing…';
+    if ($('typing').textContent !== text) $('typing').textContent = text;
+  }
+  setInterval(renderTyping, 1000);
+
   /* ---------- Messages ---------- */
   function appendMsg(m, stick) {
     var empty = $('emptyState');
@@ -368,7 +551,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     var row = document.createElement('div');
     row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? '' : ' first');
     row.dataset.id = m.id || '';
-    if (m.id) shown[m.id] = true;
+    if (m.id) shown[m.id] = row;
     if (grouped) {
       var gap = document.createElement('div');
       gap.className = 'avatar-gap';
@@ -449,6 +632,13 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       }
       body.appendChild(bubble);
       if (m.id) {
+        var reacts = document.createElement('div');
+        reacts.className = 'reacts';
+        body.appendChild(reacts);
+        row._reacts = reacts;
+        renderReacts(reacts, m.id, m.reactions);
+        var picker = buildPicker(m.id);
+        row._picker = picker;
         var actions = document.createElement('div');
         actions.className = 'actions';
         var rb = document.createElement('button');
@@ -457,6 +647,12 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
         rb.textContent = 'Reply';
         rb.addEventListener('click', function () { setReply(m); });
         actions.appendChild(rb);
+        var xb = document.createElement('button');
+        xb.type = 'button';
+        xb.className = 'act react-btn';
+        xb.textContent = 'React';
+        xb.addEventListener('click', function () { togglePicker(picker); });
+        actions.appendChild(xb);
         if (mine) {
           var db = document.createElement('button');
           db.type = 'button';
@@ -478,6 +674,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
           actions.appendChild(db);
         }
         body.appendChild(actions);
+        body.appendChild(picker);
       }
     }
     row.appendChild(body);
@@ -535,6 +732,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       }
       var acts = rows[i].querySelector('.actions');
       if (acts) acts.remove();
+      if (rows[i]._reacts) rows[i]._reacts.remove();
+      if (rows[i]._picker) rows[i]._picker.remove();
     }
     var quotes = log.querySelectorAll('.quote');
     for (var j = 0; j < quotes.length; j++) {
@@ -598,12 +797,14 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       list.forEach(function (m) {
         if (m.deleted && shown[m.id]) markDeleted(m.id);
         else if (!shown[m.id]) appendMsg(m, near);
+        else if (shown[m.id]._reacts) renderReacts(shown[m.id]._reacts, m.id, m.reactions);
       });
     });
     es.addEventListener('message', function (e) {
       var m = parse(e);
       if (!m || typeof m.text !== 'string') return;
       if (m.id && shown[m.id]) return;
+      if (m.uid != null) { delete typers[m.uid]; renderTyping(); }
       var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
       appendMsg(m, near || (me && m.uid === me.id));
     });
@@ -613,7 +814,24 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     });
     es.addEventListener('online', function (e) {
       var d = parse(e);
-      if (d && typeof d.count === 'number') { online = d.count; setStatus(); }
+      if (d && typeof d.count === 'number') {
+        online = d.count;
+        onlineUsers = Array.isArray(d.users) ? d.users : [];
+        setStatus();
+        if (!whoPanel.hidden) renderWho();
+      }
+    });
+    es.addEventListener('reactions', function (e) {
+      var d = parse(e);
+      if (!d || typeof d.id !== 'string') return;
+      var row = shown[d.id];
+      if (row && row._reacts) renderReacts(row._reacts, d.id, d.reactions);
+    });
+    es.addEventListener('typing', function (e) {
+      var d = parse(e);
+      if (!d || typeof d.name !== 'string' || (me && d.id === me.id)) return;
+      typers[d.id] = { name: d.name, until: Date.now() + 4500 };
+      renderTyping();
     });
   }
 
@@ -714,6 +932,11 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     if (me) store(draftKey(), input.value || null); // unsent text survives a reload
   }
   input.addEventListener('input', autosize);
+  input.addEventListener('input', function () {
+    if (!me || !input.value.trim() || Date.now() - lastTypingSent < 2500) return;
+    lastTypingSent = Date.now();
+    fetch('/typing', { method: 'POST' }).catch(function () {});
+  });
   input.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); composer.requestSubmit(); }
     else if (ev.key === 'Escape' && replyTo) clearReply();
@@ -959,6 +1182,12 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     if (es) { es.close(); es = null; }
     clearPending();
     clearReply();
+    closeAccount();
+    closePicker();
+    closeWho();
+    typers = {};
+    onlineUsers = [];
+    renderTyping();
     if (forgetDraft && me) store(draftKey(), null);
     me = null; last = null; shown = {}; hasRendered = false; connected = false; online = 0;
     log.textContent = '';
@@ -975,6 +1204,82 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     userInput.focus();
   }
   function sessionEnded() { if (me) resetToAuth('Your session ended. Please log in again.', false); }
+
+  /* ---------- Account: change password, delete account ---------- */
+  var accountEl = $('account'), delArmed = null;
+  var PW_ERRORS = {
+    wrong_password: 'That password is not right.',
+    short_password: 'Your new password must be at least 8 characters.',
+    long_password: 'That password is too long (200 characters at most).',
+    too_many: 'Too many wrong attempts. Wait a few minutes and try again.'
+  };
+  function setMsg(el, text, good) { el.textContent = text; el.className = good ? 'err ok' : 'err'; }
+  function disarmDelete() {
+    if (delArmed) { clearTimeout(delArmed); delArmed = null; }
+    $('delBtn').textContent = 'Delete my account';
+  }
+  function openAccount() {
+    closeWho();
+    $('accWho').textContent = 'Signed in as ' + me.username;
+    ['pwCurrent', 'pwNew', 'pwNew2', 'delPass'].forEach(function (id) { $(id).value = ''; });
+    setMsg($('pwMsg'), '');
+    setMsg($('delMsg'), '');
+    disarmDelete();
+    accountEl.hidden = false;
+    $('pwCurrent').focus();
+  }
+  function closeAccount() { accountEl.hidden = true; disarmDelete(); }
+  function postJson(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, ok: r.ok, data: d }; });
+    });
+  }
+  $('accountBtn').addEventListener('click', function () { if (me) openAccount(); });
+  $('accClose').addEventListener('click', closeAccount);
+  accountEl.addEventListener('click', function (ev) { if (ev.target === accountEl) closeAccount(); });
+
+  $('pwForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var msg = $('pwMsg');
+    setMsg(msg, '');
+    var cur = $('pwCurrent').value, nw = $('pwNew').value, nw2 = $('pwNew2').value;
+    if (nw.length < 8) { setMsg(msg, PW_ERRORS.short_password); return; }
+    if (nw !== nw2) { setMsg(msg, 'The two new passwords do not match.'); return; }
+    $('pwSubmit').disabled = true;
+    postJson('/account/password', { current: cur, next: nw }).then(function (r) {
+      if (r.status === 401) { sessionEnded(); return; }
+      if (r.ok) {
+        ['pwCurrent', 'pwNew', 'pwNew2'].forEach(function (id) { $(id).value = ''; });
+        setMsg(msg, 'Password changed. Other devices were logged out.', true);
+        return;
+      }
+      setMsg(msg, r.data.error === 'wrong_password' ? 'Your current password is not right.' : (PW_ERRORS[r.data.error] || 'Something went wrong. Try again.'));
+    }).catch(function () {
+      setMsg(msg, 'Could not reach the server. Check your connection and try again.');
+    }).then(function () { $('pwSubmit').disabled = false; });
+  });
+
+  $('delForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var msg = $('delMsg'), btn = $('delBtn');
+    setMsg(msg, '');
+    var pw = $('delPass').value;
+    if (!pw) { setMsg(msg, 'Enter your password to confirm.'); return; }
+    if (!delArmed) { // first tap asks "are you sure?", second tap deletes
+      btn.textContent = 'Tap again to permanently delete';
+      delArmed = setTimeout(disarmDelete, 5000);
+      return;
+    }
+    disarmDelete();
+    btn.disabled = true;
+    postJson('/account/delete', { password: pw }).then(function (r) {
+      if (r.status === 401) { sessionEnded(); return; }
+      if (r.ok) { resetToAuth('Your account was deleted.', true); return; }
+      setMsg(msg, PW_ERRORS[r.data.error] || 'Something went wrong. Try again.');
+    }).catch(function () {
+      setMsg(msg, 'Could not reach the server. Check your connection and try again.');
+    }).then(function () { btn.disabled = false; });
+  });
 
   $('logoutBtn').addEventListener('click', function () {
     var btn = $('logoutBtn');
