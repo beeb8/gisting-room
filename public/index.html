@@ -1,1 +1,1335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gist Room</title>
+<style>
+:root {
+  --bg: #F1F4F2;
+  --surface: #FFFFFF;
+  --fg: #14201B;
+  --muted: #5B6B63;
+  --line: #DAE2DD;
+  --accent: #0B7A4B;
+  --accent-fg: #FFFFFF;
+  --mine-bg: #0B7A4B;
+  --mine-fg: #FFFFFF;
+  --danger: #B3261E;
+  --font-display: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1512;
+    --surface: #17211C;
+    --fg: #E6EEE9;
+    --muted: #8FA197;
+    --line: #26352D;
+    --accent: #3DDC97;
+    --accent-fg: #07140D;
+    --mine-bg: #1F6B4A;
+    --mine-fg: #F2FBF6;
+    --danger: #FF8A80;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-top: max(12px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+.app { max-width: 760px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+h1 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; letter-spacing: -0.01em; }
+header { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.head-right { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; justify-content: flex-end; }
+#status { font: inherit; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; background: none; border: 0; padding: 0; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.who-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 180px; max-width: 80vw; max-height: 50vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
+.who-title { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+.who-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.who-panel li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.typing { font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ghost { font-size: 0.85rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 4px 14px; }
+.primary { font-weight: 600; background: var(--accent); color: var(--accent-fg); border: 0; border-radius: 12px; padding: 10px 18px; }
+.primary:disabled { opacity: 0.5; cursor: default; }
+.icon-btn { flex: none; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; padding: 0; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.icon-btn:disabled { opacity: 0.5; cursor: default; }
+.icon-btn svg { display: block; }
 
+/* Join screen */
+#join { margin: auto; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
+#join p { margin: 0; color: var(--muted); }
+#join label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+#join input { font: inherit; font-weight: 400; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.err { color: var(--danger); font-size: 0.85rem; min-height: 1.2em; margin: 0; }
+#join .err { color: var(--danger); }
+#join .hint { font-size: 0.8rem; }
+#join .hint:empty { display: none; }
+.tabs { display: flex; gap: 6px; }
+.tab { flex: 1; font-size: 0.9rem; font-weight: 600; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 6px 14px; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
+#join .switch { text-align: center; font-size: 0.9rem; }
+.linkbtn { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; }
+.boot { margin: auto; color: var(--muted); text-align: center; }
+
+/* Chat */
+#chat { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+#log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 2px; }
+.day { align-self: center; margin: 12px 0 6px; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.msg { display: flex; gap: 10px; min-width: 0; }
+.msg.first { margin-top: 10px; }
+.msg.mine { flex-direction: row-reverse; }
+.avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; color: #fff; font-weight: 600; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; }
+.avatar-gap { flex: none; width: 32px; }
+.body { min-width: 0; max-width: min(82%, 560px); display: flex; flex-direction: column; gap: 2px; }
+.mine .body { align-items: flex-end; }
+.meta { font-size: 0.75rem; color: var(--muted); display: flex; gap: 8px; align-items: baseline; }
+.meta .who { font-weight: 600; color: var(--fg); }
+.bubble { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 7px 12px; overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
+.mine .bubble { background: var(--mine-bg); color: var(--mine-fg); border-color: transparent; }
+.bubble.media { padding: 4px; }
+.bubble.media .quote { margin: 0 0 4px; }
+.cap { padding: 5px 8px 3px; white-space: pre-wrap; }
+.bubble.deleted { color: var(--muted); font-style: italic; background: transparent; border-style: dashed; }
+.mine .bubble.deleted { color: var(--muted); background: transparent; border: 1px dashed var(--line); }
+.empty { margin: auto; max-width: 28ch; text-align: center; color: var(--muted); }
+.empty strong { display: block; font-family: var(--font-display); font-size: 1.15rem; color: var(--fg); margin-bottom: 4px; }
+.notice { font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
+.notice.bad { color: var(--danger); }
+form.composer { display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-height: 140px; line-height: 1.4; }
+.actions { display: flex; gap: 12px; }
+.act { font-size: 0.72rem; color: var(--muted); background: none; border: 0; padding: 0; text-decoration: underline; }
+.act:hover, .act:focus-visible { color: var(--accent); }
+.act.danger:hover, .act.danger:focus-visible, .act.confirm { color: var(--danger); }
+.act.confirm { font-weight: 600; }
+.quote { display: block; width: 100%; text-align: left; font: inherit; font-size: 0.8rem; color: inherit; background: rgba(127, 127, 127, 0.14); border: 0; border-left: 3px solid var(--accent); border-radius: 6px; padding: 4px 8px; margin: 0 0 6px; cursor: pointer; overflow-wrap: anywhere; }
+.quote b { display: block; font-size: 0.75rem; }
+.quote span { display: block; opacity: 0.85; white-space: pre-wrap; }
+.quote.gone span { font-style: italic; }
+.mine .quote { border-left-color: var(--mine-fg); background: rgba(255, 255, 255, 0.16); }
+.bar { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 6px 10px; font-size: 0.82rem; }
+.bar .rtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.bar .rtext b { color: var(--fg); }
+.bar button { font-size: 1.1rem; line-height: 1; background: none; border: 0; color: var(--muted); padding: 2px 6px; }
+.bar img { flex: none; width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.flash .bubble { animation: flash 1.4s ease-out; }
+@keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+
+/* Reactions */
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; }
+.mine .reacts { justify-content: flex-end; }
+.chip { font: inherit; font-size: 0.78rem; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+.chip.me { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: rgba(127, 127, 127, 0.14); }
+.picker { align-self: flex-start; display: flex; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 2px 6px; }
+.mine .picker { align-self: flex-end; }
+.picker button { font-size: 1.2rem; line-height: 1; background: none; border: 0; padding: 4px; border-radius: 8px; }
+
+/* Account dialog */
+.overlay { position: fixed; inset: 0; z-index: 9; display: flex; align-items: flex-start; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.6); overflow-y: auto; }
+.card { width: 100%; max-width: 400px; margin: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card h2 { margin: 0; font-family: var(--font-display); font-size: 1.25rem; }
+.card h3 { margin: 0; font-size: 1rem; }
+.card form { display: flex; flex-direction: column; gap: 12px; }
+.card label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+.card input { font: inherit; font-weight: 400; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.card hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.card p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.err.ok { color: var(--accent); }
+.xbtn { font-size: 1.6rem; line-height: 1; color: var(--muted); background: none; border: 0; padding: 0 6px; }
+.danger-btn { font-weight: 600; color: var(--bg); background: var(--danger); border: 0; border-radius: 12px; padding: 10px 18px; }
+.danger-btn:disabled { opacity: 0.5; cursor: default; }
+
+/* Photos */
+.photo { display: block; padding: 0; border: 0; background: none; border-radius: 10px; overflow: hidden; line-height: 0; }
+.photo img { display: block; max-width: min(300px, 70vw); height: auto; border-radius: 10px; background: rgba(127, 127, 127, 0.18); }
+#lightbox { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.9); }
+#lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+#lightboxClose { position: absolute; top: max(12px, env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); width: 42px; height: 42px; font-size: 1.6rem; line-height: 1; color: #fff; background: rgba(255, 255, 255, 0.16); border: 0; border-radius: 50%; }
+
+/* Voice notes */
+.voice { display: flex; align-items: center; gap: 10px; min-width: 210px; padding: 4px 8px 4px 4px; white-space: normal; }
+.vplay { flex: none; width: 34px; height: 34px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--accent-fg); background: var(--accent); border: 0; border-radius: 50%; }
+.mine .vplay { color: var(--mine-bg); background: var(--mine-fg); }
+.vtrack { flex: 1; height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.35); overflow: hidden; }
+.vfill { height: 100%; width: 0; background: var(--accent); }
+.mine .vfill { background: var(--mine-fg); }
+.vtime { min-width: 2.6em; text-align: right; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.recbar { display: flex; align-items: center; gap: 10px; }
+.recinfo { flex: 1; display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.recdot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) {
+  #log { scroll-behavior: smooth; }
+  .recdot { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+}
+@media (prefers-reduced-motion: reduce) { .flash .bubble { animation: none; } }
+@media (max-width: 480px) { .body { max-width: 86%; } h1 { font-size: 1.3rem; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Gist Room</h1>
+    <div class="head-right" id="headRight" hidden>
+      <button id="status" type="button" aria-expanded="false" aria-controls="whoPanel">Connecting…</button>
+      <button id="copyLink" class="ghost" type="button">Copy invite link</button>
+      <button id="accountBtn" class="ghost" type="button">Account</button>
+      <button id="logoutBtn" class="ghost" type="button">Log out</button>
+    </div>
+    <div id="whoPanel" class="who-panel" hidden>
+      <div class="who-title">Here now</div>
+      <ul id="whoList"></ul>
+    </div>
+  </header>
+
+  <p id="boot" class="boot" role="status">Connecting…</p>
+
+  <form id="join" hidden>
+    <p>Log in or create a free account to join the chat.</p>
+    <div class="tabs" role="tablist" aria-label="Account">
+      <button id="tabLogin" class="tab" type="button" role="tab" aria-selected="true">Log in</button>
+      <button id="tabSignup" class="tab" type="button" role="tab" aria-selected="false">Sign up</button>
+    </div>
+    <label for="userInput">Username
+      <input id="userInput" type="text" maxlength="20" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. tunde_22">
+    </label>
+    <label for="passInput">Password
+      <input id="passInput" type="password" maxlength="200" required autocomplete="current-password">
+    </label>
+    <label for="codeInput" id="codeLabel" hidden>Room code
+      <input id="codeInput" type="password" maxlength="100" autocomplete="off" placeholder="Ask the person who invited you">
+    </label>
+    <p id="authHint" class="hint"></p>
+    <p id="joinErr" class="err" role="alert"></p>
+    <button id="authSubmit" class="primary" type="submit">Log in</button>
+    <p class="switch"><span id="switchText">New here?</span> <button id="switchBtn" class="linkbtn" type="button">Create an account</button></p>
+  </form>
+
+  <div id="chat" hidden>
+    <div id="log" role="log" aria-live="polite" aria-label="Messages"></div>
+    <div id="typing" class="typing"></div>
+    <div id="notice" class="notice" aria-live="polite"></div>
+    <div id="replyBar" class="bar" hidden>
+      <div class="rtext" id="replyText"></div>
+      <button id="replyCancel" type="button" aria-label="Cancel reply">&times;</button>
+    </div>
+    <div id="attachBar" class="bar" hidden>
+      <img id="attachThumb" alt="">
+      <div class="rtext" id="attachText"></div>
+      <button id="attachCancel" type="button" aria-label="Remove photo">&times;</button>
+    </div>
+    <form id="composer" class="composer" autocomplete="off">
+      <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a photo">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>
+      </button>
+      <input id="fileInput" type="file" accept="image/*" hidden>
+      <textarea id="input" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Message"></textarea>
+      <button id="micBtn" class="icon-btn" type="button" aria-label="Record a voice note">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
+      </button>
+      <button id="send" class="primary" type="submit">Send</button>
+    </form>
+    <div id="recBar" class="recbar" hidden>
+      <button id="recCancel" class="icon-btn" type="button" aria-label="Discard recording">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      </button>
+      <div class="recinfo"><span class="recdot" aria-hidden="true"></span><span id="recTime">0:00</span></div>
+      <button id="recSend" class="primary" type="button">Send voice note</button>
+    </div>
+  </div>
+</div>
+
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
+  <img id="lightboxImg" alt="">
+  <button id="lightboxClose" type="button" aria-label="Close photo">&times;</button>
+</div>
+
+<div id="account" class="overlay" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="accTitle">
+    <div class="card-head">
+      <h2 id="accTitle">Your account</h2>
+      <button id="accClose" class="xbtn" type="button" aria-label="Close">&times;</button>
+    </div>
+    <p id="accWho" class="muted"></p>
+    <form id="pwForm" autocomplete="off">
+      <h3>Change password</h3>
+      <label for="pwCurrent">Current password
+        <input id="pwCurrent" type="password" maxlength="200" autocomplete="current-password" required>
+      </label>
+      <label for="pwNew">New password
+        <input id="pwNew" type="password" maxlength="200" autocomplete="new-password" required>
+      </label>
+      <label for="pwNew2">Repeat new password
+        <input id="pwNew2" type="password" maxlength="200" autocomplete="new-password" required>
+      </label>
+      <p class="muted small">You stay logged in here. Every other device is logged out.</p>
+      <p id="pwMsg" class="err" role="alert"></p>
+      <button id="pwSubmit" class="primary" type="submit">Change password</button>
+    </form>
+    <hr>
+    <form id="delForm" autocomplete="off">
+      <h3>Delete account</h3>
+      <p class="muted small">This permanently deletes your account and erases all your messages, photos and voice notes for everyone. It cannot be undone.</p>
+      <label for="delPass">Your password
+        <input id="delPass" type="password" maxlength="200" autocomplete="current-password" required>
+      </label>
+      <p id="delMsg" class="err" role="alert"></p>
+      <button id="delBtn" class="danger-btn" type="submit">Delete my account</button>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var joinForm = $('join'), chat = $('chat'), headRight = $('headRight');
+  var userInput = $('userInput'), passInput = $('passInput'), codeInput = $('codeInput'), codeLabel = $('codeLabel'), joinErr = $('joinErr');
+  var boot = $('boot'), tabLogin = $('tabLogin'), tabSignup = $('tabSignup'), authSubmit = $('authSubmit');
+  var log = $('log'), notice = $('notice'), input = $('input'), sendBtn = $('send'), status = $('status');
+  var attachBtn = $('attachBtn'), micBtn = $('micBtn'), fileInput = $('fileInput'), composer = $('composer');
+
+  var me = null, mode = 'login', authBusy = false, needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
+  var pending = null, busy = false, rec = null, nowPlaying = null, maxVoice = 120;
+  var MAX_IMG = 2800000;
+  var shown = {}, hasRendered = false;
+
+  function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
+  function load(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
+
+  function draftKey() { return 'gist_draft_' + (me ? me.id : ''); }
+
+  function setNotice(text, bad) { notice.textContent = text || ''; notice.className = 'notice' + (bad ? ' bad' : ''); }
+  function setStatus() {
+    if (!connected) { status.textContent = 'Reconnecting…'; return; }
+    status.textContent = online + (online === 1 ? ' person here' : ' people here');
+  }
+
+  function fmtTime(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function fmtDur(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function fmtDay(ts) {
+    var d = new Date(ts), t = new Date(), y = new Date();
+    y.setDate(t.getDate() - 1);
+    if (d.toDateString() === t.toDateString()) return 'Today';
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+  function hue(s) {
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+  function preview(m) {
+    return m.text || (m.media ? (m.media.kind === 'image' ? 'Photo' : 'Voice note') : '');
+  }
+
+  function showEmpty() {
+    log.textContent = '';
+    var e = document.createElement('div');
+    e.className = 'empty';
+    e.id = 'emptyState';
+    var s = document.createElement('strong');
+    s.textContent = 'No messages yet';
+    e.appendChild(s);
+    e.appendChild(document.createTextNode('Say hello. Everyone in the room sees it right away.'));
+    log.appendChild(e);
+  }
+
+  /* ---------- Photos: lightbox ---------- */
+  function openLightbox(src) {
+    $('lightboxImg').src = src;
+    $('lightbox').hidden = false;
+    $('lightboxClose').focus();
+  }
+  function closeLightbox() { $('lightbox').hidden = true; $('lightboxImg').removeAttribute('src'); }
+  $('lightbox').addEventListener('click', closeLightbox);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      if (!$('lightbox').hidden) closeLightbox();
+      else if (!$('account').hidden) closeAccount();
+      else if (openPicker) closePicker();
+      else if (!whoPanel.hidden) closeWho();
+      else if (rec) cancelRecording();
+    }
+  });
+
+  /* ---------- Voice note player ---------- */
+  var PLAY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+  var PAUSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>';
+
+  function buildVoice(m) {
+    var total = m.media.dur || 0;
+    var wrap = document.createElement('div');
+    wrap.className = 'voice';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vplay';
+    btn.setAttribute('aria-label', 'Play voice note');
+    btn.innerHTML = PLAY_ICON;
+    var track = document.createElement('div');
+    track.className = 'vtrack';
+    var fill = document.createElement('div');
+    fill.className = 'vfill';
+    track.appendChild(fill);
+    var time = document.createElement('span');
+    time.className = 'vtime';
+    time.textContent = fmtDur(total);
+    wrap.appendChild(btn);
+    wrap.appendChild(track);
+    wrap.appendChild(time);
+
+    var audio = null;
+    function idle() {
+      btn.innerHTML = PLAY_ICON;
+      btn.setAttribute('aria-label', 'Play voice note');
+    }
+    function reset() { idle(); fill.style.width = '0'; time.textContent = fmtDur(total); }
+    btn.addEventListener('click', function () {
+      if (!audio) {
+        audio = new Audio('/media/' + m.media.file);
+        audio.preload = 'auto';
+        wrap._audio = audio;
+        audio.addEventListener('play', function () { btn.innerHTML = PAUSE_ICON; btn.setAttribute('aria-label', 'Pause voice note'); });
+        audio.addEventListener('pause', idle);
+        audio.addEventListener('timeupdate', function () {
+          var len = total || (isFinite(audio.duration) ? audio.duration : 0);
+          fill.style.width = len ? Math.min(100, audio.currentTime / len * 100) + '%' : '0';
+          time.textContent = fmtDur(audio.currentTime);
+        });
+        audio.addEventListener('ended', reset);
+        audio.addEventListener('error', function () { reset(); setNotice('This voice note could not be played.', true); });
+      }
+      if (audio.paused) {
+        if (nowPlaying && nowPlaying !== audio) nowPlaying.pause();
+        nowPlaying = audio;
+        audio.play().catch(function () { setNotice('This voice note could not be played.', true); });
+      } else {
+        audio.pause();
+      }
+    });
+    return wrap;
+  }
+
+  /* ---------- Reactions ---------- */
+  var EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+  var openPicker = null;
+
+  // map looks like { "👍": [[userId, name], ...] }
+  function renderReacts(el, id, map) {
+    el.textContent = '';
+    var any = false;
+    EMOJIS.forEach(function (emoji) {
+      var users = map && map[emoji];
+      if (!users || !users.length) return;
+      any = true;
+      var mineHere = !!me && users.some(function (u) { return u[0] === me.id; });
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip' + (mineHere ? ' me' : '');
+      chip.textContent = emoji + ' ' + users.length;
+      chip.title = users.map(function (u) { return u[1]; }).join(', ');
+      chip.setAttribute('aria-pressed', mineHere ? 'true' : 'false');
+      chip.setAttribute('aria-label', emoji + ', ' + users.length + (users.length === 1 ? ' person' : ' people') + (mineHere ? ', including you' : ''));
+      chip.addEventListener('click', function () { sendReaction(id, emoji); });
+      el.appendChild(chip);
+    });
+    el.hidden = !any;
+  }
+
+  function sendReaction(id, emoji) {
+    fetch('/react', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, emoji: emoji })
+    }).then(function (r) {
+      if (r.status === 401) sessionEnded();
+      else if (!r.ok) setNotice('Could not add the reaction. Try again.', true);
+    }).catch(function () { setNotice('Could not add the reaction. Check your connection.', true); });
+  }
+
+  function closePicker() { if (openPicker) { openPicker.hidden = true; openPicker = null; } }
+  function togglePicker(p) {
+    if (openPicker === p) { closePicker(); return; }
+    closePicker();
+    p.hidden = false;
+    openPicker = p;
+  }
+  function buildPicker(id) {
+    var p = document.createElement('div');
+    p.className = 'picker';
+    p.hidden = true;
+    p.setAttribute('role', 'group');
+    p.setAttribute('aria-label', 'Choose a reaction');
+    EMOJIS.forEach(function (emoji) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = emoji;
+      b.setAttribute('aria-label', 'React with ' + emoji);
+      b.addEventListener('click', function () { closePicker(); sendReaction(id, emoji); });
+      p.appendChild(b);
+    });
+    return p;
+  }
+
+  /* ---------- Who is here, who is typing ---------- */
+  var whoPanel = $('whoPanel'), whoList = $('whoList'), onlineUsers = [];
+  var typers = {}, lastTypingSent = 0;
+
+  function renderWho() {
+    whoList.textContent = '';
+    onlineUsers.forEach(function (u) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.setAttribute('aria-hidden', 'true');
+      var nm = document.createElement('span');
+      nm.textContent = u.name + (me && u.id === me.id ? ' (you)' : '');
+      li.appendChild(dot);
+      li.appendChild(nm);
+      whoList.appendChild(li);
+    });
+  }
+  function closeWho() { whoPanel.hidden = true; status.setAttribute('aria-expanded', 'false'); }
+  status.addEventListener('click', function () {
+    if (!connected) return;
+    var opening = whoPanel.hidden;
+    whoPanel.hidden = !opening;
+    status.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (opening) renderWho();
+  });
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (openPicker && !openPicker.contains(t) && !(t.classList && t.classList.contains('react-btn'))) closePicker();
+    if (!whoPanel.hidden && !whoPanel.contains(t) && t !== status) closeWho();
+  });
+
+  function renderTyping() {
+    var now = Date.now(), names = [];
+    Object.keys(typers).forEach(function (k) {
+      if (typers[k].until <= now) delete typers[k]; else names.push(typers[k].name);
+    });
+    var text = '';
+    if (names.length === 1) text = names[0] + ' is typing…';
+    else if (names.length === 2) text = names[0] + ' and ' + names[1] + ' are typing…';
+    else if (names.length > 2) text = 'Several people are typing…';
+    if ($('typing').textContent !== text) $('typing').textContent = text;
+  }
+  setInterval(renderTyping, 1000);
+
+  /* ---------- Messages ---------- */
+  function appendMsg(m, stick) {
+    var empty = $('emptyState');
+    if (empty) empty.remove();
+    var frag = document.createDocumentFragment();
+    if (!last || new Date(last.ts).toDateString() !== new Date(m.ts).toDateString()) {
+      var day = document.createElement('div');
+      day.className = 'day';
+      day.textContent = fmtDay(m.ts);
+      frag.appendChild(day);
+      last = null;
+    }
+    var grouped = last && last.uid === m.uid && m.ts - last.ts < 5 * 60 * 1000;
+    var mine = !!me && m.uid === me.id;
+    var row = document.createElement('div');
+    row.className = 'msg' + (mine ? ' mine' : '') + (grouped ? '' : ' first');
+    row.dataset.id = m.id || '';
+    if (m.id) shown[m.id] = row;
+    if (grouped) {
+      var gap = document.createElement('div');
+      gap.className = 'avatar-gap';
+      row.appendChild(gap);
+    } else {
+      var av = document.createElement('div');
+      av.className = 'avatar';
+      av.style.background = 'hsl(' + hue(m.name) + ' 45% 38%)';
+      av.textContent = (m.name.trim().charAt(0) || '?').toUpperCase();
+      av.setAttribute('aria-hidden', 'true');
+      row.appendChild(av);
+    }
+    var body = document.createElement('div');
+    body.className = 'body';
+    if (!grouped) {
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      var who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = mine ? 'You' : m.name;
+      var tm = document.createElement('span');
+      tm.textContent = fmtTime(m.ts);
+      meta.appendChild(who);
+      meta.appendChild(tm);
+      body.appendChild(meta);
+    }
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.title = fmtTime(m.ts);
+
+    if (m.deleted) {
+      bubble.className = 'bubble deleted';
+      bubble.textContent = 'This message was deleted';
+      body.appendChild(bubble);
+    } else {
+      if (m.media) bubble.className += ' media';
+      if (m.reply && typeof m.reply.text === 'string') {
+        var q = document.createElement('button');
+        q.type = 'button';
+        q.className = 'quote' + (m.reply.deleted ? ' gone' : '');
+        q.dataset.reply = m.reply.id;
+        q.setAttribute('aria-label', 'Go to the message being replied to');
+        var qn = document.createElement('b');
+        qn.textContent = m.reply.name || 'Someone';
+        var qt = document.createElement('span');
+        qt.textContent = m.reply.deleted ? 'Message deleted' : m.reply.text;
+        q.appendChild(qn);
+        q.appendChild(qt);
+        q.addEventListener('click', function () { jumpTo(m.reply.id); });
+        bubble.appendChild(q);
+      }
+      if (m.media && m.media.kind === 'image') {
+        var pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'photo';
+        pb.setAttribute('aria-label', 'Open photo');
+        var img = document.createElement('img');
+        img.alt = m.text || 'Photo';
+        img.loading = 'lazy';
+        if (m.media.w && m.media.h) { img.width = m.media.w; img.height = m.media.h; }
+        img.src = '/media/' + m.media.file;
+        if (stick) img.addEventListener('load', function () { log.scrollTop = log.scrollHeight; });
+        pb.appendChild(img);
+        pb.addEventListener('click', function () { openLightbox('/media/' + m.media.file); });
+        bubble.appendChild(pb);
+      } else if (m.media && m.media.kind === 'voice') {
+        bubble.appendChild(buildVoice(m));
+      }
+      if (m.media) {
+        if (m.text) {
+          var cap = document.createElement('div');
+          cap.className = 'cap';
+          cap.textContent = m.text;
+          bubble.appendChild(cap);
+        }
+      } else {
+        bubble.appendChild(document.createTextNode(m.text || ''));
+      }
+      body.appendChild(bubble);
+      if (m.id) {
+        var reacts = document.createElement('div');
+        reacts.className = 'reacts';
+        body.appendChild(reacts);
+        row._reacts = reacts;
+        renderReacts(reacts, m.id, m.reactions);
+        var picker = buildPicker(m.id);
+        row._picker = picker;
+        var actions = document.createElement('div');
+        actions.className = 'actions';
+        var rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'act';
+        rb.textContent = 'Reply';
+        rb.addEventListener('click', function () { setReply(m); });
+        actions.appendChild(rb);
+        var xb = document.createElement('button');
+        xb.type = 'button';
+        xb.className = 'act react-btn';
+        xb.textContent = 'React';
+        xb.addEventListener('click', function () { togglePicker(picker); });
+        actions.appendChild(xb);
+        if (mine) {
+          var db = document.createElement('button');
+          db.type = 'button';
+          db.className = 'act danger';
+          db.textContent = 'Delete';
+          var armed = null;
+          db.addEventListener('click', function () {
+            if (!armed) {
+              db.textContent = 'Tap again to delete';
+              db.classList.add('confirm');
+              armed = setTimeout(function () { armed = null; db.textContent = 'Delete'; db.classList.remove('confirm'); }, 3000);
+              return;
+            }
+            clearTimeout(armed);
+            armed = null;
+            db.disabled = true;
+            requestDelete(m, db);
+          });
+          actions.appendChild(db);
+        }
+        body.appendChild(actions);
+        body.appendChild(picker);
+      }
+    }
+    row.appendChild(body);
+    frag.appendChild(row);
+    log.appendChild(frag);
+    last = m;
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderAll(list) {
+    last = null;
+    shown = {};
+    hasRendered = true;
+    log.textContent = '';
+    if (!list.length) { showEmpty(); return; }
+    list.forEach(function (m) { appendMsg(m, false); });
+    log.scrollTop = log.scrollHeight;
+  }
+
+  /* ---------- Delete ---------- */
+  function requestDelete(m, btn) {
+    fetch('/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: m.id })
+    }).then(function (r) {
+      if (r.ok) return; // the room hears about it through the live connection
+      btn.disabled = false;
+      btn.textContent = 'Delete';
+      btn.classList.remove('confirm');
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 401) sessionEnded();
+        else if (d.error === 'not_yours') setNotice('You can only delete your own messages.', true);
+        else if (r.status === 429) setNotice('Slow down a little, then try again.', true);
+        else setNotice('Could not delete the message. Try again.', true);
+      });
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Delete';
+      btn.classList.remove('confirm');
+      setNotice('Could not delete the message. Check your connection and try again.', true);
+    });
+  }
+
+  function markDeleted(id) {
+    var rows = log.querySelectorAll('.msg');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id !== id) continue;
+      var v = rows[i].querySelector('.voice');
+      if (v && v._audio) v._audio.pause();
+      var bubble = rows[i].querySelector('.bubble');
+      if (bubble) {
+        bubble.className = 'bubble deleted';
+        bubble.textContent = 'This message was deleted';
+      }
+      var acts = rows[i].querySelector('.actions');
+      if (acts) acts.remove();
+      if (rows[i]._reacts) rows[i]._reacts.remove();
+      if (rows[i]._picker) rows[i]._picker.remove();
+    }
+    var quotes = log.querySelectorAll('.quote');
+    for (var j = 0; j < quotes.length; j++) {
+      if (quotes[j].dataset.reply === id) {
+        quotes[j].classList.add('gone');
+        quotes[j].querySelector('span').textContent = 'Message deleted';
+      }
+    }
+    if (replyTo && replyTo.id === id) clearReply();
+  }
+
+  /* ---------- Replies ---------- */
+  function setReply(m) {
+    replyTo = { id: m.id, name: me && m.uid === me.id ? 'yourself' : m.name };
+    var t = $('replyText');
+    t.textContent = '';
+    var who = document.createElement('b');
+    who.textContent = 'Replying to ' + replyTo.name + ': ';
+    t.appendChild(who);
+    t.appendChild(document.createTextNode(preview(m).replace(/\s+/g, ' ').slice(0, 100)));
+    $('replyBar').hidden = false;
+    input.focus();
+  }
+  function clearReply() { replyTo = null; $('replyBar').hidden = true; }
+  function jumpTo(id) {
+    var rows = log.querySelectorAll('.msg');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.id === id) {
+        rows[i].scrollIntoView({ block: 'center' });
+        rows[i].classList.add('flash');
+        (function (el) { setTimeout(function () { el.classList.remove('flash'); }, 1500); })(rows[i]);
+        return;
+      }
+    }
+    setNotice('That message is too old to show here.');
+  }
+  $('replyCancel').addEventListener('click', clearReply);
+
+  /* ---------- Connection ---------- */
+  function parse(e) { try { return JSON.parse(e.data); } catch (err) { return null; } }
+
+  // If the live connection was refused, find out whether the login ended or the server is just busy.
+  function retryLater() { setTimeout(function () { if (me && es && es.readyState === 2) connect(); }, 3000); }
+  function verifySession() {
+    fetch('/me').then(function (r) {
+      if (r.status === 401) sessionEnded(); else retryLater();
+    }).catch(retryLater);
+  }
+
+  function connect() {
+    if (es) es.close();
+    es = new EventSource('/events');
+    es.onopen = function () { connected = true; setStatus(); };
+    es.onerror = function () { connected = false; setStatus(); if (es && es.readyState === 2) verifySession(); };
+    es.addEventListener('history', function (e) {
+      var list = parse(e);
+      if (!Array.isArray(list)) return;
+      if (!hasRendered) { renderAll(list); return; }
+      // Reconnecting: keep what is on screen and add only what was missed.
+      var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+      list.forEach(function (m) {
+        if (m.deleted && shown[m.id]) markDeleted(m.id);
+        else if (!shown[m.id]) appendMsg(m, near);
+        else if (shown[m.id]._reacts) renderReacts(shown[m.id]._reacts, m.id, m.reactions);
+      });
+    });
+    es.addEventListener('message', function (e) {
+      var m = parse(e);
+      if (!m || typeof m.text !== 'string') return;
+      if (m.id && shown[m.id]) return;
+      if (m.uid != null) { delete typers[m.uid]; renderTyping(); }
+      var near = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+      appendMsg(m, near || (me && m.uid === me.id));
+    });
+    es.addEventListener('delete', function (e) {
+      var d = parse(e);
+      if (d && typeof d.id === 'string') markDeleted(d.id);
+    });
+    es.addEventListener('online', function (e) {
+      var d = parse(e);
+      if (d && typeof d.count === 'number') {
+        online = d.count;
+        onlineUsers = Array.isArray(d.users) ? d.users : [];
+        setStatus();
+        if (!whoPanel.hidden) renderWho();
+      }
+    });
+    es.addEventListener('reactions', function (e) {
+      var d = parse(e);
+      if (!d || typeof d.id !== 'string') return;
+      var row = shown[d.id];
+      if (row && row._reacts) renderReacts(row._reacts, d.id, d.reactions);
+    });
+    es.addEventListener('typing', function (e) {
+      var d = parse(e);
+      if (!d || typeof d.name !== 'string' || (me && d.id === me.id)) return;
+      typers[d.id] = { name: d.name, until: Date.now() + 4500 };
+      renderTyping();
+    });
+  }
+
+  function enter(user) {
+    me = user;
+    boot.hidden = true;
+    joinForm.hidden = true;
+    chat.hidden = false;
+    headRight.hidden = false;
+    $('logoutBtn').setAttribute('aria-label', 'Log out of ' + user.username);
+    showEmpty();
+    connect();
+    input.value = load(draftKey());
+    autosize();
+    input.focus();
+  }
+
+  var AUTH_ERRORS = {
+    username_taken: 'That username is taken. Try another one.',
+    bad_username: 'Usernames are 3 to 20 characters: letters, numbers and underscores only.',
+    short_password: 'Your password must be at least 8 characters.',
+    long_password: 'That password is too long (200 characters at most).',
+    bad_credentials: 'Wrong username or password.',
+    wrong_code: 'That room code is not right. Check it and try again.',
+    too_many: 'Too many attempts. Wait a few minutes and try again.',
+    starting: 'The room is waking up. Try again in a few seconds.',
+    server_busy: 'The server is busy. Try again in a few seconds.',
+    bad_origin: 'Something went wrong. Reload the page and try again.'
+  };
+
+  function setMode(m) {
+    mode = m;
+    tabLogin.setAttribute('aria-selected', m === 'login' ? 'true' : 'false');
+    tabSignup.setAttribute('aria-selected', m === 'signup' ? 'true' : 'false');
+    authSubmit.textContent = m === 'login' ? 'Log in' : 'Create account';
+    codeLabel.hidden = !(m === 'signup' && needsCode);
+    codeInput.required = m === 'signup' && needsCode;
+    passInput.autocomplete = m === 'login' ? 'current-password' : 'new-password';
+    $('switchText').textContent = m === 'login' ? 'New here?' : 'Already have an account?';
+    $('switchBtn').textContent = m === 'login' ? 'Create an account' : 'Log in';
+    $('authHint').textContent = m === 'signup' ? 'Username: 3 to 20 letters, numbers or underscores. Password: at least 8 characters.' : '';
+    joinErr.textContent = '';
+  }
+  tabLogin.addEventListener('click', function () { setMode('login'); });
+  tabSignup.addEventListener('click', function () { setMode('signup'); });
+  $('switchBtn').addEventListener('click', function () { setMode(mode === 'login' ? 'signup' : 'login'); userInput.focus(); });
+  // A link ending in #signup (or #login) opens that tab directly.
+  function modeFromHash() {
+    if (location.hash === '#signup') setMode('signup');
+    else if (location.hash === '#login') setMode('login');
+  }
+  window.addEventListener('hashchange', function () { if (!joinForm.hidden) modeFromHash(); });
+
+  joinForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (authBusy) return;
+    var username = userInput.value.trim(), password = passInput.value;
+    joinErr.textContent = '';
+    if (mode === 'signup') {
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) { joinErr.textContent = AUTH_ERRORS.bad_username; return; }
+      if (password.length < 8) { joinErr.textContent = AUTH_ERRORS.short_password; return; }
+    } else if (!username || !password) {
+      joinErr.textContent = 'Enter your username and password.';
+      return;
+    }
+    authBusy = true;
+    authSubmit.disabled = true;
+    var body = { username: username, password: password };
+    if (mode === 'signup' && needsCode) body.code = codeInput.value;
+    fetch(mode === 'signup' ? '/signup' : '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.ok && d.user) { passInput.value = ''; codeInput.value = ''; enter(d.user); return; }
+        joinErr.textContent = AUTH_ERRORS[d.error] || (r.status === 429 ? AUTH_ERRORS.too_many : 'Something went wrong. Try again.');
+      });
+    }).catch(function () {
+      joinErr.textContent = 'Could not reach the room. Check your connection and try again.';
+    }).then(function () {
+      authBusy = false;
+      authSubmit.disabled = false;
+    });
+  });
+
+  /* ---------- Sending ---------- */
+  function setBusy(b) {
+    busy = b;
+    sendBtn.disabled = b;
+    attachBtn.disabled = b;
+    micBtn.disabled = b;
+  }
+
+  function autosize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+    if (me) store(draftKey(), input.value || null); // unsent text survives a reload
+  }
+  input.addEventListener('input', autosize);
+  input.addEventListener('input', function () {
+    if (!me || !input.value.trim() || Date.now() - lastTypingSent < 2500) return;
+    lastTypingSent = Date.now();
+    fetch('/typing', { method: 'POST' }).catch(function () {});
+  });
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); composer.requestSubmit(); }
+    else if (ev.key === 'Escape' && replyTo) clearReply();
+  });
+
+  function failNotice(status) {
+    if (status === 429) setNotice('Slow down a little, then send again.', true);
+    else if (status === 401) sessionEnded();
+    else if (status === 403) setNotice('Something went wrong. Reload the page and try again.', true);
+    else if (status === 503) setNotice('The server is busy. Try again in a few seconds.', true);
+    else if (status === 413) setNotice('That file is too large to send.', true);
+    else if (status === 415) setNotice('That file type is not supported.', true);
+    else setNotice('Message not sent. Try again.', true);
+  }
+
+  // Sends a photo or voice note. The file is the request body and its details go in headers.
+  function sendFile(blob, info) {
+    setBusy(true);
+    setNotice(info.dur ? 'Sending voice note…' : 'Sending photo…');
+    var h = {
+      'Content-Type': blob.type || 'application/octet-stream',
+      'x-reply-to': replyTo ? replyTo.id : ''
+    };
+    if (info.caption) h['x-caption'] = encodeURIComponent(info.caption);
+    if (info.w) { h['x-width'] = String(info.w); h['x-height'] = String(info.h); }
+    if (info.dur) h['x-duration'] = String(info.dur);
+    return fetch('/upload', { method: 'POST', headers: h, body: blob }).then(function (r) {
+      if (r.ok) { setNotice(''); clearReply(); return true; }
+      failNotice(r.status);
+      return false;
+    }).catch(function () {
+      setNotice('Message not sent. Check your connection and try again.', true);
+      return false;
+    }).then(function (ok) {
+      setBusy(false);
+      return ok;
+    });
+  }
+
+  composer.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (busy) return;
+    var text = input.value.trim();
+    if (pending) {
+      sendFile(pending.blob, { caption: text, w: pending.w, h: pending.h }).then(function (ok) {
+        if (!ok) return;
+        clearPending();
+        input.value = '';
+        autosize();
+        input.focus();
+      });
+      return;
+    }
+    if (!text) return;
+    setBusy(true);
+    setNotice('');
+    fetch('/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, replyTo: replyTo ? replyTo.id : '' })
+    }).then(function (r) {
+      if (r.ok) { input.value = ''; autosize(); clearReply(); return; }
+      failNotice(r.status);
+    }).catch(function () {
+      setNotice('Message not sent. Check your connection and try again.', true);
+    }).then(function () {
+      setBusy(false);
+      input.focus();
+    });
+  });
+
+  /* ---------- Photos: pick, shrink, attach ---------- */
+  function decodeImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { resolve({ img: img, url: url }); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+
+  // Shrinks photos to at most 1600px and re-saves them as JPEG. This keeps uploads fast and
+  // also removes hidden data such as the location a phone stores inside photos.
+  async function prepareImage(file) {
+    var d = await decodeImage(file);
+    try {
+      var iw = d.img.naturalWidth, ih = d.img.naturalHeight;
+      if (!iw || !ih) throw new Error('decode');
+      if (file.type === 'image/gif') {
+        if (file.size > MAX_IMG) throw new Error('big');
+        return { blob: file, w: iw, h: ih };
+      }
+      var scale = Math.min(1, 1600 / Math.max(iw, ih));
+      for (var attempt = 0; attempt < 4; attempt++) {
+        var w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(d.img, 0, 0, w, h);
+        var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', attempt < 2 ? 0.82 : 0.65); });
+        if (blob && blob.size <= MAX_IMG) return { blob: blob, w: w, h: h };
+        scale *= 0.75;
+      }
+      throw new Error('big');
+    } finally {
+      URL.revokeObjectURL(d.url);
+    }
+  }
+
+  function clearPending() {
+    if (pending) URL.revokeObjectURL(pending.url);
+    pending = null;
+    $('attachBar').hidden = true;
+    $('attachThumb').removeAttribute('src');
+    input.placeholder = 'Write a message';
+  }
+
+  async function attachFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { setNotice('Choose a photo or image file.', true); return; }
+    setNotice('Preparing photo…');
+    setBusy(true);
+    try {
+      var p = await prepareImage(file);
+      clearPending();
+      p.url = URL.createObjectURL(p.blob);
+      pending = p;
+      $('attachThumb').src = p.url;
+      $('attachText').textContent = 'Photo, ' + fmtSize(p.blob.size) + '. Add a caption below if you like.';
+      $('attachBar').hidden = false;
+      input.placeholder = 'Add a caption (optional)';
+      setNotice('');
+      input.focus();
+    } catch (e) {
+      setNotice(e.message === 'big' ? 'That photo is too large to send.' : "This browser can't open that image. Try a JPEG or PNG.", true);
+    }
+    setBusy(false);
+  }
+
+  attachBtn.addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () {
+    var f = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    attachFile(f);
+  });
+  $('attachCancel').addEventListener('click', function () { clearPending(); input.focus(); });
+  input.addEventListener('paste', function (ev) {
+    var files = ev.clipboardData && ev.clipboardData.files;
+    if (files && files.length && /^image\//.test(files[0].type)) { ev.preventDefault(); attachFile(files[0]); }
+  });
+
+  /* ---------- Voice notes: record and send ---------- */
+  function pickMime() {
+    var list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (var i = 0; i < list.length; i++) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(list[i])) return list[i];
+    }
+    return '';
+  }
+
+  function showRecording(on) {
+    composer.hidden = on;
+    $('recBar').hidden = !on;
+    if (on) { $('attachBar').hidden = true; }
+    else if (pending) { $('attachBar').hidden = false; }
+  }
+
+  async function startRecording() {
+    if (rec || busy) return;
+    if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+      setNotice(window.isSecureContext === false
+        ? 'Voice notes need a secure (https) connection.'
+        : 'This browser does not support voice notes.', true);
+      return;
+    }
+    setNotice('');
+    var stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      setNotice('Microphone is blocked. Allow microphone access for this site, then try again.', true);
+      return;
+    }
+    var mime = pickMime(), recorder;
+    try {
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 }) : new MediaRecorder(stream);
+    } catch (e) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      setNotice('This browser does not support voice notes.', true);
+      return;
+    }
+    var state = { recorder: recorder, chunks: [], started: Date.now(), cancelled: false, timer: null };
+    rec = state;
+    recorder.addEventListener('dataavailable', function (e) { if (e.data && e.data.size) state.chunks.push(e.data); });
+    recorder.addEventListener('stop', function () {
+      clearInterval(state.timer);
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      rec = null;
+      showRecording(false);
+      var secs = Math.round((Date.now() - state.started) / 1000);
+      if (state.cancelled) { setNotice(''); return; }
+      if (secs < 1 || !state.chunks.length) { setNotice('That recording was too short. Hold on a little longer.', true); return; }
+      var blob = new Blob(state.chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+      sendFile(blob, { dur: Math.min(secs, maxVoice) });
+    });
+    recorder.start();
+    $('recTime').textContent = '0:00';
+    showRecording(true);
+    setNotice('Recording. Up to ' + fmtDur(maxVoice) + '.');
+    state.timer = setInterval(function () {
+      var s = (Date.now() - state.started) / 1000;
+      $('recTime').textContent = fmtDur(s);
+      if (s >= maxVoice && recorder.state === 'recording') recorder.stop();
+    }, 250);
+  }
+
+  function cancelRecording() {
+    if (!rec) return;
+    rec.cancelled = true;
+    if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+  }
+  function finishRecording() {
+    if (rec && rec.recorder.state === 'recording') rec.recorder.stop();
+  }
+
+  micBtn.addEventListener('click', startRecording);
+  $('recCancel').addEventListener('click', cancelRecording);
+  $('recSend').addEventListener('click', finishRecording);
+  $('lightboxClose').addEventListener('click', closeLightbox);
+
+  // Coming back to the tab or app: reconnect, since phones often cut the live connection in the background.
+  function wake() { if (!chat.hidden && document.visibilityState !== 'hidden') connect(); }
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) wake(); });
+  window.addEventListener('online', wake);
+
+  // Back to the sign-in screen. Unsent drafts are kept per account unless the person logged out on purpose.
+  function resetToAuth(message, forgetDraft) {
+    if (rec) cancelRecording();
+    if (nowPlaying) nowPlaying.pause();
+    if (es) { es.close(); es = null; }
+    clearPending();
+    clearReply();
+    closeAccount();
+    closePicker();
+    closeWho();
+    typers = {};
+    onlineUsers = [];
+    renderTyping();
+    if (forgetDraft && me) store(draftKey(), null);
+    me = null; last = null; shown = {}; hasRendered = false; connected = false; online = 0;
+    log.textContent = '';
+    input.value = '';
+    autosize();
+    setNotice('');
+    chat.hidden = true;
+    headRight.hidden = true;
+    boot.hidden = true;
+    joinForm.hidden = false;
+    passInput.value = '';
+    setMode('login');
+    joinErr.textContent = message || '';
+    userInput.focus();
+  }
+  function sessionEnded() { if (me) resetToAuth('Your session ended. Please log in again.', false); }
+
+  /* ---------- Account: change password, delete account ---------- */
+  var accountEl = $('account'), delArmed = null;
+  var PW_ERRORS = {
+    wrong_password: 'That password is not right.',
+    short_password: 'Your new password must be at least 8 characters.',
+    long_password: 'That password is too long (200 characters at most).',
+    too_many: 'Too many wrong attempts. Wait a few minutes and try again.'
+  };
+  function setMsg(el, text, good) { el.textContent = text; el.className = good ? 'err ok' : 'err'; }
+  function disarmDelete() {
+    if (delArmed) { clearTimeout(delArmed); delArmed = null; }
+    $('delBtn').textContent = 'Delete my account';
+  }
+  function openAccount() {
+    closeWho();
+    $('accWho').textContent = 'Signed in as ' + me.username;
+    ['pwCurrent', 'pwNew', 'pwNew2', 'delPass'].forEach(function (id) { $(id).value = ''; });
+    setMsg($('pwMsg'), '');
+    setMsg($('delMsg'), '');
+    disarmDelete();
+    accountEl.hidden = false;
+    $('pwCurrent').focus();
+  }
+  function closeAccount() { accountEl.hidden = true; disarmDelete(); }
+  function postJson(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, ok: r.ok, data: d }; });
+    });
+  }
+  $('accountBtn').addEventListener('click', function () { if (me) openAccount(); });
+  $('accClose').addEventListener('click', closeAccount);
+  accountEl.addEventListener('click', function (ev) { if (ev.target === accountEl) closeAccount(); });
+
+  $('pwForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var msg = $('pwMsg');
+    setMsg(msg, '');
+    var cur = $('pwCurrent').value, nw = $('pwNew').value, nw2 = $('pwNew2').value;
+    if (nw.length < 8) { setMsg(msg, PW_ERRORS.short_password); return; }
+    if (nw !== nw2) { setMsg(msg, 'The two new passwords do not match.'); return; }
+    $('pwSubmit').disabled = true;
+    postJson('/account/password', { current: cur, next: nw }).then(function (r) {
+      if (r.status === 401) { sessionEnded(); return; }
+      if (r.ok) {
+        ['pwCurrent', 'pwNew', 'pwNew2'].forEach(function (id) { $(id).value = ''; });
+        setMsg(msg, 'Password changed. Other devices were logged out.', true);
+        return;
+      }
+      setMsg(msg, r.data.error === 'wrong_password' ? 'Your current password is not right.' : (PW_ERRORS[r.data.error] || 'Something went wrong. Try again.'));
+    }).catch(function () {
+      setMsg(msg, 'Could not reach the server. Check your connection and try again.');
+    }).then(function () { $('pwSubmit').disabled = false; });
+  });
+
+  $('delForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var msg = $('delMsg'), btn = $('delBtn');
+    setMsg(msg, '');
+    var pw = $('delPass').value;
+    if (!pw) { setMsg(msg, 'Enter your password to confirm.'); return; }
+    if (!delArmed) { // first tap asks "are you sure?", second tap deletes
+      btn.textContent = 'Tap again to permanently delete';
+      delArmed = setTimeout(disarmDelete, 5000);
+      return;
+    }
+    disarmDelete();
+    btn.disabled = true;
+    postJson('/account/delete', { password: pw }).then(function (r) {
+      if (r.status === 401) { sessionEnded(); return; }
+      if (r.ok) { resetToAuth('Your account was deleted.', true); return; }
+      setMsg(msg, PW_ERRORS[r.data.error] || 'Something went wrong. Try again.');
+    }).catch(function () {
+      setMsg(msg, 'Could not reach the server. Check your connection and try again.');
+    }).then(function () { btn.disabled = false; });
+  });
+
+  $('logoutBtn').addEventListener('click', function () {
+    var btn = $('logoutBtn');
+    btn.disabled = true;
+    fetch('/logout', { method: 'POST' }).then(function (r) {
+      if (!r.ok) throw new Error('logout failed');
+      resetToAuth('', true);
+    }).catch(function () {
+      setNotice('Could not log out. Check your connection and try again.', true);
+    }).then(function () { btn.disabled = false; });
+  });
+
+  $('copyLink').addEventListener('click', function () {
+    var btn = $('copyLink');
+    function done(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = 'Copy invite link'; }, 2000); }
+    try {
+      navigator.clipboard.writeText(location.origin + '/#signup').then(function () { done('Link copied'); }, function () { done('Copy failed'); });
+    } catch (e) { done('Copy failed'); }
+  });
+
+  // On load: if the login cookie is still good, go straight into the chat. Otherwise show the sign-in screen.
+  // A sleeping server can take a while to answer, so keep trying for a bit.
+  function bootstrap(attempt) {
+    Promise.all([
+      fetch('/config').then(function (r) { return r.json(); }),
+      fetch('/me').then(function (r) {
+        if (r.status === 401) return null;
+        if (!r.ok) throw new Error('not ready');
+        return r.json();
+      })
+    ]).then(function (res) {
+      var c = res[0], d = res[1];
+      needsCode = !!c.needsCode;
+      if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
+      boot.hidden = true;
+      setMode('login');
+      modeFromHash();
+      if (d && d.user) enter(d.user);
+      else { joinForm.hidden = false; userInput.focus(); }
+    }).catch(function () {
+      if (attempt < 25) {
+        boot.textContent = 'Waking up the room… this can take up to a minute.';
+        setTimeout(function () { bootstrap(attempt + 1); }, 2500);
+      } else {
+        boot.textContent = 'Could not reach the room. Reload the page to try again.';
+      }
+    });
+  }
+  bootstrap(0);
+})();
+</script>
+</body>
+</html>
