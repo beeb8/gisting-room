@@ -37,3 +37,15 @@ The tables (users, sessions, messages, media) are created automatically on start
   and need https (Render provides it).
 - Only the sender can delete a message. It leaves a "This message was deleted" note and the
   content is erased for everyone.
+
+## Reactions, typing and who is online
+- Tap **React** under any message to add one of 6 emojis (👍 ❤️ 😂 😮 😢 🙏). Tap it again to take it back.
+  Hover over a reaction to see who used it. Reactions are stored in the `reactions` table.
+- "Alice is typing…" is shown live and is never stored.
+- Tap the "N people here" text at the top to see who is online.
+
+## Your account
+- **Account** (top bar) lets you change your password or delete your account.
+- Changing your password logs out every other device but keeps you logged in on this one.
+- Deleting your account needs your password. It erases your messages, photos, voice notes and reactions for everyone,
+  and the username becomes free again.

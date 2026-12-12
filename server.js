@@ -34,6 +34,7 @@ const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_VOICE_BYTES = 3 * 1024 * 1024;
 const MAX_VOICE_SECONDS = 120;
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']; // the reactions people can use
 
 if (!DATABASE_URL) {
   console.error('DATABASE_URL is not set. Add your Neon connection string as an environment variable and restart.');
@@ -78,6 +79,22 @@ async function q(text, params) {
   }
 }
 
+// Runs several queries as one all-or-nothing step.
+async function withTx(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn((text, params) => client.query(text, params));
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (e) { /* ignore */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
      id BIGSERIAL PRIMARY KEY,
@@ -112,6 +129,14 @@ const SCHEMA = [
      media_dur INTEGER,
      media_size INTEGER
    )`,
+  `CREATE TABLE IF NOT EXISTS reactions (
+     message_id TEXT NOT NULL,
+     user_id BIGINT NOT NULL,
+     emoji TEXT NOT NULL,
+     created_at BIGINT NOT NULL,
+     PRIMARY KEY (message_id, user_id, emoji)
+   )`,
+  `CREATE INDEX IF NOT EXISTS reactions_user_idx ON reactions (user_id)`,
   `CREATE TABLE IF NOT EXISTS media (
      file TEXT PRIMARY KEY,
      data BYTEA NOT NULL,
@@ -377,9 +402,29 @@ function rowToMsg(r) {
   return m;
 }
 
+// Reactions are sent as { "👍": [[userId, name], ...], ... }
+function addReaction(map, row) {
+  (map[row.emoji] = map[row.emoji] || []).push([row.user_id, row.username]);
+}
+
+async function getReactions(messageId) {
+  const r = await q('SELECT r.emoji, r.user_id, u.username FROM reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = $1 ORDER BY r.created_at, r.emoji', [messageId]);
+  const map = {};
+  r.rows.forEach((x) => addReaction(map, x));
+  return map;
+}
+
 async function getHistory() {
   const r = await q('SELECT * FROM messages ORDER BY seq DESC LIMIT $1', [MAX_KEEP]);
-  return r.rows.reverse().map(rowToMsg);
+  const msgs = r.rows.reverse().map(rowToMsg);
+  const rr = await q('SELECT r.message_id, r.emoji, r.user_id, u.username FROM reactions r JOIN users u ON u.id = r.user_id ORDER BY r.created_at, r.emoji');
+  const byMsg = new Map();
+  for (const x of rr.rows) {
+    if (!byMsg.has(x.message_id)) byMsg.set(x.message_id, {});
+    addReaction(byMsg.get(x.message_id), x);
+  }
+  for (const m of msgs) if (!m.deleted && byMsg.has(m.id)) m.reactions = byMsg.get(m.id);
+  return msgs;
 }
 
 // Builds the small quoted preview that goes with a reply. Deleted messages can't be replied to.
@@ -408,6 +453,7 @@ async function addMessage(msg) {
     if (r.rows.length) {
       const cut = r.rows[0].seq;
       await q('DELETE FROM media WHERE file IN (SELECT media_file FROM messages WHERE seq <= $1 AND media_file IS NOT NULL)', [cut]);
+      await q('DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE seq <= $1)', [cut]);
       await q('DELETE FROM messages WHERE seq <= $1', [cut]);
     }
   } catch (err) { console.error('Could not trim old messages:', err.code || err.message); }
@@ -424,8 +470,26 @@ function broadcast(event, data) {
     else if (c.queue.length < 200) c.queue.push([event, data]); // sent right after this person's history
   }
 }
+// Everyone currently connected, one entry per person even if they have several tabs open.
+function onlineUsers() {
+  const byId = new Map();
+  for (const c of clients) byId.set(c.userId, c.name);
+  return Array.from(byId, ([id, name]) => ({ id, name })).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+}
 function broadcastOnline() {
-  broadcast('online', { count: new Set(Array.from(clients, (c) => c.userId)).size });
+  const users = onlineUsers();
+  broadcast('online', { count: users.length, users });
+}
+// For short-lived signals such as "is typing": sent to everyone else, never queued.
+function broadcastExcept(userId, event, data) {
+  for (const c of clients) if (c.ready && c.userId !== userId) sse(c.res, event, data);
+}
+function closeClients(test) {
+  let any = false;
+  for (const c of Array.from(clients)) {
+    if (test(c)) { clients.delete(c); any = true; try { c.res.end(); } catch (e) { /* ignore */ } }
+  }
+  return any;
 }
 
 // ---------- Server ----------
@@ -454,7 +518,7 @@ async function handle(req, res) {
     return json(res, 200, { needsCode: !!ROOM_CODE, maxVoiceSeconds: MAX_VOICE_SECONDS });
   }
 
-  const known = ['GET /me', 'GET /events', 'POST /signup', 'POST /login', 'POST /logout', 'POST /send', 'POST /upload', 'POST /delete'];
+  const known = ['GET /me', 'GET /events', 'POST /signup', 'POST /login', 'POST /logout', 'POST /send', 'POST /upload', 'POST /delete', 'POST /react', 'POST /typing', 'POST /account/password', 'POST /account/delete'];
   const isMedia = req.method === 'GET' && url.pathname.startsWith('/media/');
   if (!known.includes(route) && !isMedia) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -522,9 +586,7 @@ async function handle(req, res) {
       const hash = sha(token);
       sessionCache.delete(hash);
       await q('DELETE FROM sessions WHERE token_hash = $1', [hash]);
-      for (const c of Array.from(clients)) {
-        if (c.hash === hash) { clients.delete(c); try { c.res.end(); } catch (e) { /* ignore */ } }
-      }
+      closeClients((c) => c.hash === hash);
       broadcastOnline();
     }
     return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
@@ -545,7 +607,7 @@ async function handle(req, res) {
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 3000\n\n');
-    const c = { res, userId: me.id, hash: auth.hash, ready: false, queue: [] };
+    const c = { res, userId: me.id, name: me.username, hash: auth.hash, ready: false, queue: [] };
     clients.add(c);
     const beat = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => {
@@ -628,10 +690,96 @@ async function handle(req, res) {
     // Keep a small "deleted" marker so replies and ordering still make sense, but erase the content.
     await q('UPDATE messages SET deleted = 1, text = \'\', reply_id = NULL, reply_name = NULL, reply_text = NULL, media_kind = NULL, media_file = NULL, media_w = NULL, media_h = NULL, media_dur = NULL, media_size = NULL WHERE id = $1', [id]);
     if (m.media_file) await q('DELETE FROM media WHERE file = $1', [m.media_file]);
+    await q('DELETE FROM reactions WHERE message_id = $1', [id]);
     // Quoted previews of this message inside other messages are blanked too.
     await q('UPDATE messages SET reply_text = \'\', reply_deleted = 1 WHERE reply_id = $1', [id]);
     broadcast('delete', { id });
     return json(res, 200, { ok: true });
+  }
+
+  // Tap an emoji to react; tap the same one again to take it back.
+  if (route === 'POST /react') {
+    const data = await readJson(req, 1024);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    const emoji = String(data.emoji || '');
+    if (!EMOJIS.includes(emoji)) return json(res, 400, { error: 'bad_request' });
+    if (limited('react:' + me.id, 60, 60000)) return json(res, 429, { error: 'slow_down' });
+    const id = clean(data.id, 64);
+    const r = await q('SELECT deleted FROM messages WHERE id = $1', [id]);
+    if (!r.rows[0] || r.rows[0].deleted) return json(res, 404, { error: 'not_found' });
+    const removed = await q('DELETE FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3', [id, me.id, emoji]);
+    if (!removed.rowCount) {
+      try {
+        await q('INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES ($1, $2, $3, $4)', [id, me.id, emoji, Date.now()]);
+      } catch (err) {
+        if (!(err && err.code === '23505')) throw err; // a double tap: already added
+      }
+    }
+    broadcast('reactions', { id, reactions: await getReactions(id) });
+    return json(res, 200, { ok: true });
+  }
+
+  // "Someone is typing": passed on to everyone else and never stored.
+  if (route === 'POST /typing') {
+    req.resume();
+    if (limited('typ:' + me.id, 40, 60000)) return json(res, 429, { error: 'slow_down' });
+    broadcastExcept(me.id, 'typing', { id: me.id, name: me.username });
+    res.writeHead(204);
+    return res.end();
+  }
+
+  // Change password. Every other device is logged out; this one stays logged in.
+  if (route === 'POST /account/password') {
+    const data = await readJson(req, 4096);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    const current = typeof data.current === 'string' ? data.current.slice(0, 200) : '';
+    const next = typeof data.next === 'string' ? data.next : '';
+    if (countHits('pw:' + me.id, AUTH_WINDOW) >= 5) return json(res, 429, { error: 'too_many' });
+    if (next.length < 8) return json(res, 400, { error: 'short_password' });
+    if (next.length > 200) return json(res, 400, { error: 'long_password' });
+    const r = await q('SELECT password_hash FROM users WHERE id = $1', [me.id]);
+    const good = r.rows[0] ? await verifyPassword(current, r.rows[0].password_hash) : false;
+    if (!good) { addHit('pw:' + me.id); return json(res, 403, { error: 'wrong_password' }); }
+    hits.delete('pw:' + me.id);
+    const hash = await hashPassword(next);
+    await q('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, me.id]);
+    const others = await q('SELECT token_hash FROM sessions WHERE user_id = $1 AND token_hash <> $2', [me.id, auth.hash]);
+    await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [me.id, auth.hash]);
+    const gone = new Set(others.rows.map((x) => x.token_hash));
+    gone.forEach((h) => sessionCache.delete(h));
+    if (closeClients((c) => gone.has(c.hash))) broadcastOnline();
+    return json(res, 200, { ok: true });
+  }
+
+  // Delete the account. Their messages, photos, voice notes and reactions are erased for everyone.
+  if (route === 'POST /account/delete') {
+    const data = await readJson(req, 2048);
+    if (!data) return json(res, 400, { error: 'bad_request' });
+    const password = typeof data.password === 'string' ? data.password.slice(0, 200) : '';
+    if (countHits('pw:' + me.id, AUTH_WINDOW) >= 5) return json(res, 429, { error: 'too_many' });
+    const r = await q('SELECT password_hash FROM users WHERE id = $1', [me.id]);
+    const good = r.rows[0] ? await verifyPassword(password, r.rows[0].password_hash) : false;
+    if (!good) { addHit('pw:' + me.id); return json(res, 403, { error: 'wrong_password' }); }
+    hits.delete('pw:' + me.id);
+    const sessions = await q('SELECT token_hash FROM sessions WHERE user_id = $1', [me.id]);
+    const own = await q('SELECT id FROM messages WHERE user_id = $1 AND deleted = 0', [me.id]);
+    const reacted = await q('SELECT DISTINCT message_id FROM reactions WHERE user_id = $1', [me.id]);
+    await withTx(async (t) => {
+      await t('DELETE FROM media WHERE file IN (SELECT media_file FROM messages WHERE user_id = $1 AND media_file IS NOT NULL)', [me.id]);
+      await t('DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE user_id = $1)', [me.id]);
+      await t('UPDATE messages SET reply_name = \'Deleted user\', reply_text = \'\', reply_deleted = 1 WHERE reply_id IN (SELECT id FROM messages WHERE user_id = $1)', [me.id]);
+      await t('UPDATE messages SET name = \'Deleted user\', deleted = 1, text = \'\', reply_id = NULL, reply_name = NULL, reply_text = NULL, media_kind = NULL, media_file = NULL, media_w = NULL, media_h = NULL, media_dur = NULL, media_size = NULL WHERE user_id = $1', [me.id]);
+      await t('DELETE FROM reactions WHERE user_id = $1', [me.id]);
+      await t('DELETE FROM users WHERE id = $1', [me.id]); // their login sessions are removed with it
+    });
+    sessions.rows.forEach((x) => sessionCache.delete(x.token_hash));
+    closeClients((c) => c.userId === me.id);
+    own.rows.forEach((x) => broadcast('delete', { id: x.id }));
+    for (const x of reacted.rows) {
+      try { broadcast('reactions', { id: x.message_id, reactions: await getReactions(x.message_id) }); } catch (e) { /* ignore */ }
+    }
+    broadcastOnline();
+    return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', 0) });
   }
 }
 
