@@ -159,6 +159,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 /* Photos */
 .photo { display: block; padding: 0; border: 0; background: none; border-radius: 10px; overflow: hidden; line-height: 0; }
 .photo img { display: block; max-width: min(300px, 70vw); height: auto; border-radius: 10px; background: rgba(127, 127, 127, 0.18); }
+.clip { display: block; max-width: min(320px, 70vw); height: auto; border-radius: 10px; background: #000; }
 #lightbox { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.9); }
 #lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
 #lightboxClose { position: absolute; top: max(12px, env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); width: 42px; height: 42px; font-size: 1.6rem; line-height: 1; color: #fff; background: rgba(255, 255, 255, 0.16); border: 0; border-radius: 50%; }
@@ -237,10 +238,10 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       <button id="attachCancel" type="button" aria-label="Remove photo">&times;</button>
     </div>
     <form id="composer" class="composer" autocomplete="off">
-      <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a photo">
+      <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a photo or video">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>
       </button>
-      <input id="fileInput" type="file" accept="image/*" hidden>
+      <input id="fileInput" type="file" accept="image/*,video/*" hidden>
       <textarea id="input" rows="1" maxlength="1000" placeholder="Write a message" aria-label="Message"></textarea>
       <button id="micBtn" class="icon-btn" type="button" aria-label="Record a voice note">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
@@ -309,6 +310,8 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   var me = null, mode = 'login', authBusy = false, needsCode = false, es = null, last = null, online = 0, connected = false, replyTo = null;
   var pending = null, busy = false, rec = null, nowPlaying = null, maxVoice = 120;
   var MAX_IMG = 2800000;
+  var maxVideoBytes = 15 * 1024 * 1024;
+  var EMPTY_THUMB = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#555"/><path d="M15 11v18l14-9z" fill="#fff"/></svg>');
   var shown = {}, hasRendered = false;
 
   function store(key, val) { try { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); } catch (e) {} }
@@ -338,7 +341,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     return h;
   }
   function preview(m) {
-    return m.text || (m.media ? (m.media.kind === 'image' ? 'Photo' : 'Voice note') : '');
+    return m.text || (m.media ? (m.media.kind === 'image' ? 'Photo' : m.media.kind === 'video' ? 'Video' : 'Voice note') : '');
   }
 
   function showEmpty() {
@@ -617,6 +620,22 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
         pb.appendChild(img);
         pb.addEventListener('click', function () { openLightbox('/media/' + m.media.file); });
         bubble.appendChild(pb);
+      } else if (m.media && m.media.kind === 'video') {
+        var vid = document.createElement('video');
+        vid.className = 'clip';
+        vid.controls = true;
+        vid.preload = 'metadata';
+        vid.playsInline = true;
+        vid.setAttribute('playsinline', '');
+        vid.setAttribute('aria-label', m.text ? 'Video: ' + m.text : 'Video');
+        if (m.media.w && m.media.h) { vid.width = m.media.w; vid.height = m.media.h; vid.style.aspectRatio = m.media.w + ' / ' + m.media.h; }
+        vid.src = '/media/' + m.media.file + '#t=0.001'; // the #t shows the first frame as a poster
+        vid.addEventListener('play', function () {
+          if (nowPlaying && nowPlaying !== vid) nowPlaying.pause();
+          nowPlaying = vid;
+        });
+        vid.addEventListener('error', function () { setNotice('This video could not be played in this browser.', true); });
+        bubble.appendChild(vid);
       } else if (m.media && m.media.kind === 'voice') {
         bubble.appendChild(buildVoice(m));
       }
@@ -952,23 +971,37 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     else setNotice('Message not sent. Try again.', true);
   }
 
-  // Sends a photo or voice note. The file is the request body and its details go in headers.
+  // Uploads with a progress callback (fetch can't report upload progress). Resolves with the HTTP status, or 0 if the network failed.
+  function uploadFile(headers, blob, onProgress) {
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest();
+      x.open('POST', '/upload');
+      Object.keys(headers).forEach(function (k) { x.setRequestHeader(k, headers[k]); });
+      x.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(Math.round(e.loaded / e.total * 100)); };
+      x.onload = function () { resolve(x.status); };
+      x.onerror = x.ontimeout = x.onabort = function () { resolve(0); };
+      x.timeout = 300000;
+      x.send(blob);
+    });
+  }
+
+  // Sends a photo, voice note or video. The file is the request body and its details go in headers.
   function sendFile(blob, info) {
     setBusy(true);
-    setNotice(info.dur ? 'Sending voice note…' : 'Sending photo…');
+    var label = 'Sending ' + (info.kind === 'video' ? 'video' : info.dur ? 'voice note' : 'photo') + '…';
+    setNotice(label);
     var h = {
       'Content-Type': blob.type || 'application/octet-stream',
       'x-reply-to': replyTo ? replyTo.id : ''
     };
+    if (info.kind) h['x-kind'] = info.kind;
     if (info.caption) h['x-caption'] = encodeURIComponent(info.caption);
     if (info.w) { h['x-width'] = String(info.w); h['x-height'] = String(info.h); }
     if (info.dur) h['x-duration'] = String(info.dur);
-    return fetch('/upload', { method: 'POST', headers: h, body: blob }).then(function (r) {
-      if (r.ok) { setNotice(''); clearReply(); return true; }
-      failNotice(r.status);
-      return false;
-    }).catch(function () {
-      setNotice('Message not sent. Check your connection and try again.', true);
+    return uploadFile(h, blob, function (pct) { setNotice(label + ' ' + pct + '%'); }).then(function (status) {
+      if (status === 200) { setNotice(''); clearReply(); return true; }
+      if (status === 0) setNotice('Message not sent. Check your connection and try again.', true);
+      else failNotice(status);
       return false;
     }).then(function (ok) {
       setBusy(false);
@@ -981,7 +1014,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
     if (busy) return;
     var text = input.value.trim();
     if (pending) {
-      sendFile(pending.blob, { caption: text, w: pending.w, h: pending.h }).then(function (ok) {
+      sendFile(pending.blob, { caption: text, w: pending.w, h: pending.h, kind: pending.kind === 'video' ? 'video' : undefined, dur: pending.dur }).then(function (ok) {
         if (!ok) return;
         clearPending();
         input.value = '';
@@ -1020,12 +1053,13 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
 
   // Shrinks photos to at most 1600px and re-saves them as JPEG. This keeps uploads fast and
   // also removes hidden data such as the location a phone stores inside photos.
+  // GIF and WebP files are sent as they are, so animations keep moving.
   async function prepareImage(file) {
     var d = await decodeImage(file);
     try {
       var iw = d.img.naturalWidth, ih = d.img.naturalHeight;
       if (!iw || !ih) throw new Error('decode');
-      if (file.type === 'image/gif') {
+      if (file.type === 'image/gif' || file.type === 'image/webp') {
         if (file.size > MAX_IMG) throw new Error('big');
         return { blob: file, w: iw, h: ih };
       }
@@ -1049,16 +1083,90 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
   }
 
   function clearPending() {
-    if (pending) URL.revokeObjectURL(pending.url);
+    if (pending && pending.url) URL.revokeObjectURL(pending.url);
     pending = null;
     $('attachBar').hidden = true;
     $('attachThumb').removeAttribute('src');
     input.placeholder = 'Write a message';
   }
 
+  // Reads a video's size and length and grabs one frame to use as a preview.
+  // Browsers can't shrink videos the way they shrink photos, so the file is sent as it is.
+  function prepareVideo(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var v = document.createElement('video');
+      var done = false;
+      function finish(err, res) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        v.removeAttribute('src');
+        try { v.load(); } catch (e) { /* ignore */ }
+        URL.revokeObjectURL(url);
+        if (err) reject(err); else resolve(res);
+      }
+      var timer = setTimeout(function () { finish(new Error('decode')); }, 10000);
+      v.muted = true;
+      v.preload = 'metadata';
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      v.onerror = function () { finish(new Error('decode')); };
+      v.onloadedmetadata = function () {
+        if (!v.videoWidth || !isFinite(v.duration)) { finish(new Error('decode')); return; }
+        var info = { w: v.videoWidth, h: v.videoHeight, dur: Math.round(v.duration), thumb: '' };
+        var grabbed = false;
+        function grab() {
+          if (grabbed) return;
+          grabbed = true;
+          try {
+            var sc = Math.min(1, 240 / Math.max(info.w, info.h));
+            var c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(info.w * sc));
+            c.height = Math.max(1, Math.round(info.h * sc));
+            c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+            c.toBlob(function (b) { info.thumb = b ? URL.createObjectURL(b) : ''; finish(null, info); }, 'image/jpeg', 0.7);
+          } catch (e) { finish(null, info); }
+        }
+        v.onseeked = grab;
+        setTimeout(function () { if (!grabbed) { grabbed = true; finish(null, info); } }, 3000); // no preview frame, still fine
+        try { v.currentTime = Math.min(0.5, (v.duration || 0) / 2); } catch (e) { grab(); }
+      };
+      v.src = url;
+    });
+  }
+
+  async function attachVideo(file) {
+    if (!/\.(mp4|m4v|mov|webm)$/i.test(file.name || '') && !/^video\/(mp4|quicktime|webm|x-m4v)$/.test(file.type)) {
+      setNotice('Only MP4, MOV and WebM videos are supported.', true);
+      return;
+    }
+    if (file.size > maxVideoBytes) {
+      setNotice('That video is ' + fmtSize(file.size) + '. The limit is ' + fmtSize(maxVideoBytes) + '. Try a shorter clip or a lower video quality.', true);
+      return;
+    }
+    setNotice('Preparing video…');
+    setBusy(true);
+    try {
+      var info = await prepareVideo(file);
+      clearPending();
+      pending = { blob: file, kind: 'video', w: info.w, h: info.h, dur: info.dur, url: info.thumb };
+      $('attachThumb').src = info.thumb || EMPTY_THUMB;
+      $('attachText').textContent = 'Video, ' + fmtDur(info.dur) + ', ' + fmtSize(file.size) + '. Add a caption below if you like.';
+      $('attachBar').hidden = false;
+      input.placeholder = 'Add a caption (optional)';
+      setNotice('');
+      input.focus();
+    } catch (e) {
+      setNotice("This browser can't play that video. Try an MP4 (H.264).", true);
+    }
+    setBusy(false);
+  }
+
   async function attachFile(file) {
     if (!file) return;
-    if (!/^image\//.test(file.type)) { setNotice('Choose a photo or image file.', true); return; }
+    if (/^video\//.test(file.type) || /\.(mp4|m4v|mov|webm|avi|mkv|wmv|flv)$/i.test(file.name || '')) { return attachVideo(file); }
+    if (!/^image\//.test(file.type)) { setNotice('Choose a photo, video or image file.', true); return; }
     setNotice('Preparing photo…');
     setBusy(true);
     try {
@@ -1314,6 +1422,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--fg);
       var c = res[0], d = res[1];
       needsCode = !!c.needsCode;
       if (c.maxVoiceSeconds) maxVoice = c.maxVoiceSeconds;
+      if (c.maxVideoMB) maxVideoBytes = Math.round(c.maxVideoMB * 1048576);
       boot.hidden = true;
       setMode('login');
       modeFromHash();
