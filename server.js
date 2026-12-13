@@ -5,6 +5,9 @@
 //   DATABASE_URL  (required) your Neon Postgres connection string
 //   ROOM_CODE     (optional) if set, people must enter this code when they sign up
 //   PORT          (optional) port to listen on (default 3000)
+//   MAX_VIDEO_MB  (optional) biggest video allowed, in MB (default 15)
+//   MEDIA_BUDGET_MB (optional) total space for photos, voice notes and videos, in MB (default 250).
+//                 When it is full, the oldest photos / videos are removed to make room.
 
 const http = require('http');
 const fs = require('fs');
@@ -32,6 +35,11 @@ const AUTH_WINDOW = 15 * 60 * 1000; // ... per 15 minutes
 const USER_FAIL_MAX = 20;       // failed log-ins per username per 15 minutes (backstop if IPs are faked)
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_VOICE_BYTES = 3 * 1024 * 1024;
+const MAX_VIDEO_MB = Number(process.env.MAX_VIDEO_MB) > 0 ? Number(process.env.MAX_VIDEO_MB) : 15;
+const MAX_VIDEO_BYTES = Math.round(MAX_VIDEO_MB * 1024 * 1024);
+const MEDIA_BUDGET = Math.round((Number(process.env.MEDIA_BUDGET_MB) > 0 ? Number(process.env.MEDIA_BUDGET_MB) : 250) * 1024 * 1024);
+const MAX_UPLOAD_BYTES = Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES, MAX_VIDEO_BYTES);
+const RANGE_CHUNK = 2 * 1024 * 1024; // videos are sent to the player in pieces of at most this size
 const MAX_VOICE_SECONDS = 120;
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏']; // the reactions people can use
@@ -326,16 +334,19 @@ function originOk(req) {
   try { return new URL(origin).host === req.headers.host; } catch (e) { return false; }
 }
 
-// ---------- Media (photos and voice notes live in the database) ----------
-const MEDIA_RE = /^[0-9a-f-]{36}\.(jpg|png|gif|webp|webm|ogg|m4a|wav)$/;
+// ---------- Media (photos, voice notes and videos live in the database) ----------
+const MEDIA_RE = /^[0-9a-f-]{36}\.(jpg|png|gif|webp|webm|ogg|m4a|wav|mp4|vwebm)$/;
 const MIME_BY_EXT = {
   jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
   webm: 'audio/webm', ogg: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav',
+  mp4: 'video/mp4', vwebm: 'video/webm',
 };
 
 // Decide what a file really is from its first bytes. The browser's claim is never trusted,
 // and only these formats are allowed (no SVG or HTML, which could carry scripts).
-function sniff(b) {
+// MP4 and WebM can hold either sound or video, so the browser says which one it is sending;
+// that only decides how the file is played back, and a wrong claim can't do any harm.
+function sniff(b, wantVideo) {
   if (b.length < 12) return null;
   if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return { kind: 'image', ext: 'jpg' };
   if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))) return { kind: 'image', ext: 'png' };
@@ -346,9 +357,9 @@ function sniff(b) {
     if (t === 'WEBP') return { kind: 'image', ext: 'webp' };
     if (t === 'WAVE') return { kind: 'voice', ext: 'wav' };
   }
-  if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return { kind: 'voice', ext: 'webm' };
+  if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return wantVideo ? { kind: 'video', ext: 'vwebm' } : { kind: 'voice', ext: 'webm' };
   if (h4 === 'OggS') return { kind: 'voice', ext: 'ogg' };
-  if (b.toString('latin1', 4, 8) === 'ftyp') return { kind: 'voice', ext: 'm4a' };
+  if (b.toString('latin1', 4, 8) === 'ftyp') return wantVideo ? { kind: 'video', ext: 'mp4' } : { kind: 'voice', ext: 'm4a' };
   return null;
 }
 
@@ -356,33 +367,42 @@ async function serveMedia(req, res, file) {
   const auth = await authUser(req);
   if (!auth) return json(res, 401, { error: 'login_required' });
   if (!MEDIA_RE.test(file)) { res.writeHead(404); return res.end('Not found'); }
-  const r = await q('SELECT data FROM media WHERE file = $1', [file]);
-  if (!r.rows.length) { res.writeHead(404); return res.end('Not found'); }
-  const buf = Buffer.isBuffer(r.rows[0].data) ? r.rows[0].data : Buffer.from(r.rows[0].data);
+  const meta = await q('SELECT size FROM media WHERE file = $1', [file]);
+  if (!meta.rows.length) { res.writeHead(404); return res.end('Not found'); }
+  const size = Number(meta.rows[0].size);
   const type = MIME_BY_EXT[path.extname(file).slice(1)];
-  let start = 0, end = buf.length - 1, status = 200;
+  let start = 0, end = size - 1, status = 200;
   const range = req.headers.range;
   if (range) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
     if (m && (m[1] !== '' || m[2] !== '')) {
-      if (m[1] === '') { start = Math.max(0, buf.length - Number(m[2])); }
+      if (m[1] === '') { start = Math.max(0, size - Number(m[2])); }
       else { start = Number(m[1]); if (m[2] !== '') end = Math.min(end, Number(m[2])); }
-      if (start > end || start >= buf.length) {
-        res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length });
+      if (start > end || start >= size) {
+        res.writeHead(416, { 'Content-Range': 'bytes */' + size });
         return res.end();
       }
       status = 206;
+      // Never load more than one piece from the database at a time; the player asks for the next piece.
+      if (end - start + 1 > RANGE_CHUNK) end = start + RANGE_CHUNK - 1;
     }
   }
+  const whole = start === 0 && end === size - 1;
+  const r = whole
+    ? await q('SELECT data FROM media WHERE file = $1', [file])
+    : await q('SELECT substr(data, $2, $3) AS data FROM media WHERE file = $1', [file, start + 1, end - start + 1]);
+  const raw = r.rows[0] && r.rows[0].data;
+  const buf = raw ? (Buffer.isBuffer(raw) ? raw : Buffer.from(raw)) : null;
+  if (!buf || buf.length !== end - start + 1) { res.writeHead(404); return res.end('Not found'); } // removed while we were reading
   const headers = {
     'Content-Type': type,
-    'Content-Length': end - start + 1,
+    'Content-Length': buf.length,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, max-age=31536000, immutable',
   };
-  if (status === 206) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + buf.length;
+  if (status === 206) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
   res.writeHead(status, headers);
-  res.end(buf.subarray(start, end + 1));
+  res.end(buf);
 }
 
 // ---------- Messages ----------
@@ -396,8 +416,8 @@ function rowToMsg(r) {
   }
   if (r.media_file) {
     m.media = { kind: r.media_kind, file: r.media_file, size: r.media_size || 0 };
-    if (r.media_kind === 'image') { m.media.w = r.media_w || 0; m.media.h = r.media_h || 0; }
-    else m.media.dur = r.media_dur || 0;
+    if (r.media_kind === 'image' || r.media_kind === 'video') { m.media.w = r.media_w || 0; m.media.h = r.media_h || 0; }
+    if (r.media_kind === 'voice' || r.media_kind === 'video') m.media.dur = r.media_dur || 0;
   }
   return m;
 }
@@ -433,7 +453,7 @@ async function replyFor(replyId) {
   const r = await q('SELECT id, name, text, deleted, media_kind FROM messages WHERE id = $1', [replyId]);
   const o = r.rows[0];
   if (!o || o.deleted) return null;
-  const label = o.text || (o.media_kind ? (o.media_kind === 'image' ? 'Photo' : 'Voice note') : '');
+  const label = o.text || (o.media_kind ? (o.media_kind === 'image' ? 'Photo' : o.media_kind === 'video' ? 'Video' : 'Voice note') : '');
   return { id: o.id, name: o.name, text: label.slice(0, 140) };
 }
 
@@ -457,6 +477,31 @@ async function addMessage(msg) {
       await q('DELETE FROM messages WHERE seq <= $1', [cut]);
     }
   } catch (err) { console.error('Could not trim old messages:', err.code || err.message); }
+}
+
+// Removes a message's content for everyone but leaves a small "deleted" marker, so ordering and replies still make sense.
+async function eraseMessage(id, mediaFile) {
+  await q("UPDATE messages SET deleted = 1, text = '', reply_id = NULL, reply_name = NULL, reply_text = NULL, media_kind = NULL, media_file = NULL, media_w = NULL, media_h = NULL, media_dur = NULL, media_size = NULL WHERE id = $1", [id]);
+  if (mediaFile) await q('DELETE FROM media WHERE file = $1', [mediaFile]);
+  await q('DELETE FROM reactions WHERE message_id = $1', [id]);
+  // Quoted previews of this message inside other messages are blanked too.
+  await q("UPDATE messages SET reply_text = '', reply_deleted = 1 WHERE reply_id = $1", [id]);
+  broadcast('delete', { id });
+}
+
+// Keeps the total size of photos, voice notes and videos under MEDIA_BUDGET so the database never fills up.
+// If it is over, the oldest media messages are removed first.
+async function enforceMediaBudget() {
+  try {
+    for (let i = 0; i < 50; i++) {
+      const t = await q('SELECT COALESCE(SUM(size), 0) AS total FROM media');
+      if (Number(t.rows[0].total) <= MEDIA_BUDGET) return;
+      const o = await q('SELECT id, media_file FROM messages WHERE media_file IS NOT NULL AND deleted = 0 ORDER BY seq ASC LIMIT 1');
+      if (!o.rows.length) return;
+      console.log('Media storage is full: removing the oldest photo / voice note / video.');
+      await eraseMessage(o.rows[0].id, o.rows[0].media_file);
+    }
+  } catch (err) { console.error('Could not enforce the media limit:', err.code || err.message); }
 }
 
 // ---------- Live connections ----------
@@ -515,7 +560,7 @@ async function handle(req, res) {
   }
 
   if (route === 'GET /config') {
-    return json(res, 200, { needsCode: !!ROOM_CODE, maxVoiceSeconds: MAX_VOICE_SECONDS });
+    return json(res, 200, { needsCode: !!ROOM_CODE, maxVoiceSeconds: MAX_VOICE_SECONDS, maxVideoMB: MAX_VIDEO_MB });
   }
 
   const known = ['GET /me', 'GET /events', 'POST /signup', 'POST /login', 'POST /logout', 'POST /send', 'POST /upload', 'POST /delete', 'POST /react', 'POST /typing', 'POST /account/password', 'POST /account/delete'];
@@ -642,25 +687,31 @@ async function handle(req, res) {
     return json(res, 200, { ok: true });
   }
 
-  // Photos and voice notes. The file itself is the request body; the details travel in headers.
+  // Photos, voice notes and videos. The file itself is the request body; the details travel in headers.
   if (route === 'POST /upload') {
     const declared = Number(req.headers['content-length']);
-    if (!declared || declared > Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES)) {
-      res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+    if (!declared || declared > MAX_UPLOAD_BYTES) {
+      // Let the browser finish sending (the data is thrown away) so it can actually read our answer.
+      // Only hang up on absurdly large requests.
+      const drain = declared > 0 && declared <= 100 * 1024 * 1024;
+      if (drain) req.resume();
+      res.writeHead(413, drain ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Connection: 'close' });
       return res.end('{"error":"too_large"}');
     }
     if (limited('up:' + me.id, UPLOAD_LIMIT, 60000)) { req.resume(); return json(res, 429, { error: 'slow_down' }); }
     let body;
-    try { body = await readBody(req, Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES)); } catch (e) { return; }
-    const type = sniff(body);
+    try { body = await readBody(req, MAX_UPLOAD_BYTES); } catch (e) { return; }
+    const type = sniff(body, header(req, 'x-kind', 10) === 'video');
     if (!type) return json(res, 415, { error: 'unsupported_type' });
-    if (body.length > (type.kind === 'image' ? MAX_IMAGE_BYTES : MAX_VOICE_BYTES)) return json(res, 413, { error: 'too_large' });
+    const cap = type.kind === 'image' ? MAX_IMAGE_BYTES : type.kind === 'video' ? MAX_VIDEO_BYTES : MAX_VOICE_BYTES;
+    if (body.length > cap) return json(res, 413, { error: 'too_large' });
     const file = crypto.randomUUID() + '.' + type.ext;
     const msg = { id: crypto.randomUUID(), uid: me.id, name: me.username, text: header(req, 'x-caption', MAX_TEXT), ts: Date.now() };
     msg.media = { kind: type.kind, file, size: body.length };
-    if (type.kind === 'image') {
+    if (type.kind === 'image' || type.kind === 'video') {
       msg.media.w = intIn(req.headers['x-width'], 0, 10000);
       msg.media.h = intIn(req.headers['x-height'], 0, 10000);
+      if (type.kind === 'video') msg.media.dur = intIn(req.headers['x-duration'], 0, 7200);
     } else {
       msg.media.dur = intIn(req.headers['x-duration'], 0, MAX_VOICE_SECONDS + 5);
       msg.text = ''; // voice notes carry no caption
@@ -674,6 +725,7 @@ async function handle(req, res) {
       await q('DELETE FROM media WHERE file = $1', [file]).catch(() => {});
       throw err;
     }
+    await enforceMediaBudget();
     return json(res, 200, { ok: true });
   }
 
@@ -687,13 +739,7 @@ async function handle(req, res) {
     if (!m) return json(res, 404, { error: 'not_found' });
     if (m.user_id !== me.id) return json(res, 403, { error: 'not_yours' });
     if (m.deleted) return json(res, 200, { ok: true });
-    // Keep a small "deleted" marker so replies and ordering still make sense, but erase the content.
-    await q('UPDATE messages SET deleted = 1, text = \'\', reply_id = NULL, reply_name = NULL, reply_text = NULL, media_kind = NULL, media_file = NULL, media_w = NULL, media_h = NULL, media_dur = NULL, media_size = NULL WHERE id = $1', [id]);
-    if (m.media_file) await q('DELETE FROM media WHERE file = $1', [m.media_file]);
-    await q('DELETE FROM reactions WHERE message_id = $1', [id]);
-    // Quoted previews of this message inside other messages are blanked too.
-    await q('UPDATE messages SET reply_text = \'\', reply_deleted = 1 WHERE reply_id = $1', [id]);
-    broadcast('delete', { id });
+    await eraseMessage(id, m.media_file);
     return json(res, 200, { ok: true });
   }
 
